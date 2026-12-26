@@ -1,0 +1,143 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {planMessages,parsePlan,consultation} from '../agent.js';
+import {castConfig,planningCast,sceneContext,readScene,openingIds} from '../cast.js';
+import {KEY,position,record,playable,remember,add} from '../story.js';
+import {selectTurns,rounds} from '../round.js';
+import {emptyBook,compile,project,amend,undo,checkout,inspect,sources} from '../lore.js';
+import {proposal,advice,autoAllowed,listFeedback} from '../feedback.js';
+function fixture(n=3) {
+    const characters=Array.from({length:n},(_,i)=>({name:'Person'+i,avatar:i+'.png',description:('Private lore of '+i+' ').repeat(180),personality:'Shy',data:{extensions:{world:'Book '+i}}}));
+    const group={id:'G',members:characters.map(c=>c.avatar),disabled_members:[]};
+    const c={name1:'Visitor',characterId:0,chat:[],groupId:'G',groups:[group],characters,chatMetadata:{},chatId:'test'};
+    const d=record(c); d.enabled=true;return {c,d,group};
+}
+test('50 residents, simultaneous setting and late direct address, capped 10k planning budget',()=>{
+    const {c,d}=fixture(50);
+    d.castConfig={roles:{'35.png':'world'}};
+    c.chat.push({is_user:true,mes:'Person49, may I come in?'});
+    const pos=position(c);
+    const input=planningCast(c,pos);
+    const packet=JSON.parse(planMessages(input)[1].content);
+    assert.equal(packet.roster.length,50);
+    assert.equal(packet.speakers.length,49);
+    assert.ok(packet.cards.slice(0,2).some(ch=>ch.name==='Person49'));
+    assert.ok(packet.cards.slice(0,2).some(ch=>ch.name==='Person35'));
+    assert.ok(packet.cards.reduce((n,x)=>n+x.description.length+x.personality.length+x.scenario.length,0)<=10000);
+    assert.deepEqual(selectTurns(c,pos,{nextSpeakers:['Person2']},'normal','2.png'),['49.png']);
+    assert.doesNotMatch(sceneContext(c,pos),/Private lore of 10 /);
+    assert.match(sceneContext(c,pos),/Private lore of 35 /);
+});
+test('world role is silent, muted observers keep profiles and a remote person can speak',()=>{
+    const {c,d,group}=fixture();
+    group.disabled_members=['1.png'];d.castConfig={roles:{'0.png':'world'}};
+    const pos=position(c);
+    const state={participants:[{id:'1.png',presence:'present'},{id:'2.png',presence:'remote'}]};
+    assert.deepEqual(selectTurns(c,pos,state,'normal','0.png'),['2.png']);
+    c.characterId=2;
+    assert.match(sceneContext(c,pos,state),/Private lore of 1 /);
+    assert.deepEqual(pos.speakers,['Person2']);
+    const changed={};
+    readScene({participants:[{name:'Person2',presence:'away',knowledge:'does not know A'}]},planningCast(c,pos,state),changed);
+    assert.deepEqual(selectTurns(c,pos,changed,'normal','2.png'),[]);
+    assert.doesNotMatch(sceneContext(c,pos,changed),/does not know A/);
+});
+test('overrides stay on their branch, narrator does not turn greetings into history',()=>{
+    const {c,d}=fixture();d.castConfig={roles:{'1.png':'both'}};
+    for(const ch of c.characters){ch.first_mes='Hello from '+ch.name;c.chat.push({original_avatar:ch.avatar,mes:ch.first_mes});}
+    let pos=position(c);assert.deepEqual([...openingIds(c,pos)],[0,2]);
+    add(d.presence??=[],pos,{avatar:'2.png',value:'away'});
+    assert.equal(position(c).members[2].override,'away');
+    c.chat[2].mes='another opening';
+    assert.equal(position(c).members[2].override,'auto');
+    assert.deepEqual(selectTurns(c,pos,{},'normal','0.png'),['1.png']);
+});
+test('round preserves cue until second speaker and retires it after the receipt',()=>{
+    const {c,d}=fixture();
+    const pos=position(c);
+    const state={speaker:'Person1',cue:'keys due',nextSpeakers:['Person0','Person1']};
+    remember(d,pos,{id:'x',basis:pos.basis,state});
+    const r=rounds(()=>c,()=>position(c),assert.fail);
+    r.start({type:'normal'});
+    assert.equal(r.draft(c,pos,state,'normal',pos,assert.fail).anchor,pos.at);
+    c.chat.push({name:'Person0',mes:'I leave the door open.'});
+    const now=position(c);
+    r.received(now,c.chat[0]);c.characterId=1;
+    const {anchor}=r.draft(c,now,state,'normal',now,assert.fail);
+    assert.equal(playable(c,now,d,'normal',anchor).state.cue,'keys due');
+    add(d.receipts,now,{frame:'x'});
+    assert.equal(playable(c,now,d,'normal',anchor),null);
+});
+test('camera stays on the current player choice and discarded secrets remain private',()=>{
+    const {c,d}=fixture();
+    const input=planningCast(c,position(c));
+    const value={theme:'Quiet',question:'Why?',scene:'A meal',cast:[],world:[],plans:[],offstage:[],pace:'space',background:'quiet',approach:'listen',
+        participants:[{name:'Person2',presence:'away',knowledge:'secret betrayal'}],nextSpeakers:['Invented','Person0','Person0']};
+    const state=parsePlan(JSON.stringify(value),input);
+    assert.deepEqual(state.nextSpeakers,['Person0']);
+    assert.equal(state.cue,'');
+    assert.doesNotMatch(sceneContext(c,position(c),state),/secret betrayal/);
+});
+const item=(uid,content,extra={})=>({uid,comment:'Hall',key:['Hall'],content,probability:82,sticky:3,...extra});
+test('incremental compilation freezes primary, additional, shared and embedded sources',async()=>{
+    const {c}=fixture(2);
+    c.chatMetadata.world_info='Shared';
+    c.characters[1].data={character_book:{entries:[item(7,'B')]}};
+    const refs=sources(c,position(c),[{name:'0',extraBooks:['Extra','Shared']}]);
+    const src={'Book 0':{entries:{0:item(0,'A')}},Shared:{entries:{0:item(0,'A')}},Extra:{entries:{5:item(5,'C')}}};
+    const host={loadWorldInfo:name=>src[name],convertCharacterBook:b=>b,getWorldInfoNames:()=>Object.keys(src)};
+    const b=emptyBook('test','chat');
+    await compile(host,b,refs);
+    assert.equal(Object.keys(b.entries).length,3);
+    assert.equal(b.entries[0].dv3.length,2);
+    src.Shared.entries[0].content='new canon';
+    await compile(host,b,refs);
+    assert.equal(b.entries[0].content,'A');
+    assert.equal(inspect(b).length,2);
+    const lists={globalLore:[{world:'global'}],chatLore:[{world:'Shared'}],characterLore:[{world:'Extra'}],personaLore:[]};
+    project(lists,b,'Campaign',new Set(['chat']));
+    assert.equal(lists.chatLore[0].sticky,3);
+    assert.equal(lists.characterLore.length,2);
+    assert.equal(lists.globalLore.length,1);
+    assert.equal(consultation('{"consult":"Hall"}',null,[],b).matches.length,3);
+});
+test('away constant omitted, keyword still scannable, disabling preserved',async()=>{
+    const b=emptyBook('test','chat');
+    const entries=[item(0,'constant',{constant:true}),item(1,'keyword'),item(2,'off',{disable:true})];
+    await compile({loadWorldInfo:()=>({entries}),getWorldInfoNames:()=>['Private']},b,[{name:'Private',owners:['2.png']}]);
+    const lists={globalLore:[],chatLore:[],characterLore:[],personaLore:[]};
+    project(lists,b,'Campaign',new Set(['1.png']));
+    assert.deepEqual(lists.characterLore.map(x=>x.content),['keyword','off']);
+    assert.equal(lists.characterLore[1].disable,true);
+});
+test('manual and assisted proposals require played evidence; restore a prior swipe',()=>{
+    const b=emptyBook('test','chat');
+    const evidence='The Hall opened in June.';
+    const value={amendment:{kind:'create',title:'Hall',keys:['Hall'],content:evidence,evidence}};
+    assert.equal(proposal(value,[{user:true,text:evidence}],b),undefined);
+    assert.equal(proposal(value,[{text:'A possibility.'}],b),undefined);
+    const p=proposal(value,[{text:evidence,id:1}],b);
+    assert.ok(autoAllowed(p,'assisted'));assert.ok(!autoAllowed(p,'manual'));
+    amend(b,p,'A',1,{});
+    const newFact='The Hall is open on Sundays.';
+    const u=proposal({amendment:{kind:'update',uid:0,title:'Hall',content:evidence+'\n'+newFact,evidence:newFact}},[{text:newFact,id:2}],b);
+    assert.ok(autoAllowed(u,'automatic'));
+    amend(b,u,'B',2,{});
+    checkout(b,['A','C']);assert.equal(b.entries[0].content,evidence);
+    checkout(b,['C']);assert.equal(b.entries[0],undefined);
+    checkout(b,['A','B']);assert.equal(b.entries[0].content,u.content);
+    assert.throws(()=>amend(b,u,'B',3,{}));
+    undo(b,2,'B',4);assert.equal(b.entries[0].content,evidence);
+    checkout(b,['C']);assert.equal(b.entries[0],undefined);
+    checkout(b,['A','B']);assert.equal(b.entries[0].content,evidence);
+});
+test('dismissal stays local and a changed recommendation can return',()=>{
+    const {c,d}=fixture();const pos=position(c);
+    const item={kind:'warning',title:'History',content:'check'};
+    assert.ok(advice(d,pos,item));
+    const [warning]=listFeedback(d,pos,{});
+    add(d.dismissed??=[],pos,{key:warning.key});
+    assert.equal(listFeedback(d,pos,{}).length,0);
+    assert.ok(advice(d,pos,{...item,content:'changed'}));
+    assert.equal(listFeedback(d,pos,{}).length,1);
+});

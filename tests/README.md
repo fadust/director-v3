@@ -1,0 +1,11 @@
+# Offline tests
+
+Run this command from the root of the source checkout with Node.js 24.
+
+```sh
+node --test "tests/*.test.mjs"
+```
+
+Alpha 26 has 100 unit tests. The fixtures are fictional. These tests run without a SillyTavern server, API keys, model calls or access to a user profile.
+
+The [illustrated guide](https://fadust.github.io/director-v3-guide/) covers group setup, experiences, campaign copies and checking cue delivery in SillyTavern. The [release ZIP](https://github.com/fadust/director-v3/releases/tag/v3.0.0-alpha.26) contains the extension files only.
