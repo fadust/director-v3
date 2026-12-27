@@ -1,4 +1,4 @@
-import {wantsQuiet} from './story.js';
+import {readReply,wantsQuiet} from './story.js';
 import {roster} from './cast.js';
 export function selectTurns(c,pos,state,mode,current){
     const available=roster(c,pos,state).filter(m=>pos.eligible.some(e=>e.id===m.id)&&m.presence!=='away');
@@ -45,7 +45,8 @@ export function rounds(ctx,here,report){
         if(!b?.inProgress||pos.scope!==b.scope||message?.is_user||message?.is_system)return;
         b.done.push(b.queue.shift()); b.inProgress=null;b.at=pos.at;
         // Give a question or a demand for player action room to land.
-        if(/[?？][”"'’]*\s*$/.test(message?.mes||''))b.queue=[];
+        const spoken=readReply(message?.mes).text.replace(/<(bbi_image|bbs_\w+)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+        if(/[?？][”"'’*]*\s*$/.test(spoken))b.queue=[];
     }
     async function finish(){
         if(forced)return;

@@ -1,6 +1,6 @@
 // A delivery hint for one speaker. No card scan, model call, or persistent mode.
 export const specialists = {
-    social: {name:'Social pressure',hint:'Let status and personal loyalties shape how someone handles pressure. They may negotiate a detail, resist or cooperate for their own reason. Preserve boundaries. Compliance under pressure is not consent.'},
+    social: {name:'Social pressure',hint:'Show who has leverage, who is watching and what yielding or pushing back costs. Let that cost stand. Preserve boundaries. Compliance under pressure is not consent.'},
     psychology: {name:'Emotional disclosure',hint:'Let the person decide how much to reveal or keep private. Use what just changed between them. Avoid diagnosing, repeating distress or explaining another person for them.'},
     combat: {
         name:'Combat choreography',
@@ -12,7 +12,7 @@ export const specialists = {
     },
     mystery: {
         name:'Mystery and investigation',
-        hint:'Let the person asked answer from established clues they can see or know. Separate observation from inference. Leave unsupported conclusions open. Never add evidence, past events or witness testimony to fill a gap.'
+        hint:'Show the evidence the scene or direction supplies. Keep what each witness observes separate from what they suspect. Leave unsupported conclusions open. Never invent extra proof or witness testimony to close a gap.'
     },
     romance: {
         name:'Romance',

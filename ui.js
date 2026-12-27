@@ -67,9 +67,14 @@ function experienceSummary(v) {
     if(!v.enabled)return '';
     const {theme,choices=[]}=v.experience||{};
     const label=theme?'Edit experience':choices.length?'Choose experience · '+choices.length+' ideas':'Choose experience';
-    return '<div class="dv3-experience"><div><small>Experience for this chat</small><div>'+h(theme||'Free play')+'</div></div>'+
-        '<button data-experience="open">'+label+'</button></div>';
+    return '<div class="dv3-experience"><div><small>Experience for this chat</small><div>'+h(theme||'Free play')+'</div>'+
+        (theme&&v.state?.arc?'<div class="dv3-muted dv3-arc">So far · '+h(v.state.arc)+'</div>':'')+'</div>'+
+        '<button data-experience="open">'+label+'</button></div>'+
+        // Shown openly so a wrong read can be corrected.
+        (v.state?.guest||v.state?.heading?'<p class="dv3-muted dv3-guest">'+(v.state.guest?'How the Director reads your play · '+h(v.state.guest):'')+
+            (v.state.heading?(v.state.guest?'<br>':'')+'Where you seem to be heading · '+h(v.state.heading.to)+(v.state.heading.sign?' (“'+h(v.state.heading.sign)+'”)':''):'')+' <button data-correct>Correct this</button></p>':'');
 }
+const uptakeLabel = value => ({taken:'You took it up',watched:'You watched it play out',declined:'You turned it down',ignored:'You went another way',unplayed:'The cast did not play it'}[value] ?? '');
 function experienceEditor(v,draft) {
     const {theme,choices=[]}=v.experience||{};
     const locked=v.busy||v.generating||v.watching;
@@ -80,7 +85,7 @@ function experienceEditor(v,draft) {
         '<div class="dv3-chooser"><div><h3>Director’s ideas</h3>'+
         (ideas?'<ul class="dv3-pitches">'+ideas+'</ul>':'<p class="dv3-muted">No suggestions yet. You can set a custom theme now.</p>')+
         '<button data-experience="ideas" '+(locked||v.paused?'disabled':'')+'>Ask for new ideas</button> <small class="dv3-muted">Runs a Director review.</small></div>'+
-        '<div><label for="dv3-experience">Your theme</label><textarea id="dv3-experience" maxlength="450" rows="6" placeholder="A household rivalry with dry humor and surprising alliances">'+h(draft)+'</textarea>'+
+        '<div><label for="dv3-experience">Your theme</label><textarea id="dv3-experience" maxlength="1200" rows="6" placeholder="A household rivalry with dry humor and surprising alliances">'+h(draft)+'</textarea>'+
         '<div class="dv3-actions"><button class="dv3-primary" data-experience="save" '+(locked||!draft.trim()?'disabled':'')+'>Set experience</button> '+
         '<button data-experience="clear" '+(locked?'disabled':'')+'>Free play</button></div>'+
         '<p class="dv3-muted">'+(locked?'Wait for the current turn to finish.':theme?'Changes take effect on your next turn.':'Free play leaves the theme open.')+'</p></div></div>';
@@ -225,6 +230,10 @@ export function mount(get, action) {
             drafts.set(scope, input.value); scope = nextScope; input.value = drafts.get(scope) ?? ''; reveal = false; view = 'Scene';
         }
         q('#dv3-persona').textContent = v.persona || 'Current story';
+        // The closed window still shows when the Director is reading or needs attention.
+        const signal=v.error?'error':v.reviewing?'busy':'';
+        launcher.dataset.signal=signal;
+        launcher.title='Open Director V3'+(signal==='error'?' · '+v.error:signal==='busy'?' · Reviewing the scene':'');
         q('#dv3-ask').disabled = !v.available || !v.enabled || v.consulting;
         input.disabled=!!v.v2Active;
         if (v.v2Active) {
@@ -253,13 +262,13 @@ export function mount(get, action) {
         }
         if (view==='Cast'&&v.group)html=castPanel(v)+html;
         if (view==='Feedback')html=feedbackPanel(v,reveal,spoilerButton);
-        if (view === 'Plans') html = '<h2>Future plans</h2><p class="dv3-muted">Private possibilities can change as the story unfolds.</p>'+spoilerButton+(reveal?(Array.isArray(s.plans)&&s.plans.length?s.plans.map(p=>'<article><h3>'+h(p.title)+'</h3><p>'+h(p.opening)+'</p>'+(p.release?'<p class="dv3-muted">'+h(p.release)+'</p>':'')+(p.basis?'<details><summary>Why this fits</summary><p>'+h(p.basis)+'</p></details>':'')+'</article>').join(''):'<p>There are no plans yet.</p>')+(s.cue?'<h3>Possible guidance</h3><p>'+h(s.cue)+'</p>':'')+(s.reason?'<p class="dv3-muted">'+h(s.reason)+'</p>':''):'');
+        if (view === 'Plans') html = '<h2>Future plans</h2><p class="dv3-muted">Private possibilities can change as the story unfolds.</p>'+spoilerButton+(reveal?(Array.isArray(s.plans)&&s.plans.length?s.plans.map(p=>'<article><h3>'+h(p.title)+'</h3><p>'+h(p.opening)+'</p>'+(p.release?'<p class="dv3-muted">'+h(p.release)+'</p>':'')+(p.basis?'<details><summary>Why this fits</summary><p>'+h(p.basis)+'</p></details>':'')+'</article>').join(''):'<p>There are no plans yet.</p>')+(s.journey?'<h3>The long view · '+h(s.journey.way??0)+' of 10</h3><p>'+h(s.journey.now)+'</p>'+(s.journey.next?'<p class="dv3-muted">Next · '+h(s.journey.next)+'</p>':''):'')+(s.spine?'<h3>Behind the story</h3><p>'+h(s.spine.truth)+'</p>'+(s.spine.believed?'<p class="dv3-muted">What people believe · '+h(s.spine.believed)+'</p>':'')+(s.spine.proof?.length?'<p class="dv3-muted">What could show it</p>'+list(s.spine.proof):''):'')+(s.owed?'<h3>Not forgotten</h3>'+list(s.owed):'')+(s.wants?'<h3>What they are after</h3>'+Object.entries(s.wants).map(([name,want])=>'<p><strong>'+h(name)+'</strong> · '+h(want)+'</p>').join(''):'')+(s.cue?'<h3>Next story move'+(s.move?' · '+h(s.move.kind):'')+'</h3><p>'+h(s.cue)+'</p>'+(s.move?.because?'<p class="dv3-muted">Grows from · '+h(s.move.because)+'</p>':'')+(s.move?.changes?'<p class="dv3-muted">Would change · '+h(s.move.changes)+'</p>':''):'')+(s.reason?'<p class="dv3-muted">'+h(s.reason)+'</p>':''):'');
         if (view === 'Chat') html = '<h2>Private conversation</h2>'+spoilerButton+((v.messages||[]).map((m,i)=>'<article>'+(m.private&&!reveal?'<p class="dv3-muted">Private conversation hidden.</p>':'<h3>You</h3><p>'+h(m.user)+'</p><h3>Director</h3><p>'+h(m.answer)+'</p>'+(m.idea?'<label for="dv3-idea-'+i+'">Idea to adopt</label><textarea id="dv3-idea-'+i+'" rows="2">'+h(m.idea)+'</textarea><button data-adopt="'+i+'">Use this idea</button>':''))+'</article>').join('')||'<p>Talk to the Director about the story, tone or an idea.</p>');
         if (view === 'Settings') html = '<h2>Settings</h2><label for="dv3-profile">Director connection</label><select id="dv3-profile"><option value="">Current connection</option>'+(v.profiles||[]).map(p=>'<option value="'+h(p.id)+'" '+(p.id===v.profile?'selected':'')+'>'+h(p.name)+'</option>').join('')+'</select><label for="dv3-budget">Response budget</label><input id="dv3-budget" type="number" min="512" max="16384" step="128" value="'+h(v.budget||8192)+'"><p class="dv3-muted">BaiBai Book · '+h(v.book||'Unavailable')+'</p><details><summary>Diagnostics</summary>'+list(v.diagnostics)+'</details>';
         if(view==='Scene') {
             if(v.enabled && v.available && !v.paused) {
                 if (!v.current && !v.busy && !v.watching) {
-                    html+='<div class="dv3-pace"><strong>Background review</strong><span>'+(v.due?'Review on the next send · '+h(v.due):'Completed replies are reviewed before the next turn.')+'</span></div>';
+                    html+='<div class="dv3-pace"><strong>Background review</strong><span>'+(v.due?'Reviewed when you write your next line · '+h(v.due):'Completed replies are reviewed before the next turn.')+'</span></div>';
                 }
                 if(v.current&&s.pace&&!v.busy&&!v.watching) {
                     const wording=s.pace==='watch'?'A detail is reserved for Watch. Your next line takes priority.':
@@ -289,10 +298,12 @@ export function mount(get, action) {
             for(const point of v.history) {
                 const receipt=point.sent?(point.shared?'Shared · Cue sent':point.mode==='watch'?'Watch · Cue sent':point.approach==='initiative'?'Character initiative · Cue sent':'Cue reached the prompt'):point.reserved?'Watch only · unsent':point.cue?(point.approach==='initiative'&&!point.shared?'Character initiative · Unsent':'Proposed only'):'No cue';
                 html+='<article class="dv3-reading"><small>Message '+point.index+' · '+receipt+'</small><h3>'+h(point.theme)+'</h3><p class="dv3-question">'+h(point.question)+'</p><p>'+h(point.scene)+'</p>';
+                if(uptakeLabel(point.uptake)) html+='<p class="dv3-muted">'+uptakeLabel(point.uptake)+'</p>';
+                if(reveal && point.withheld) html+='<p class="dv3-muted">Direction withheld · '+h(point.withheld)+'</p>';
                 for(const skill of point.skills??[]) html+='<p class="dv3-muted">Reply '+skill.index+' · '+h(skill.name)+'</p>';
                 if(reveal) html+=backgroundReading(point.background)+castDirection(point.approach);
                 if(reveal && point.movement) html+='<strong>What changed</strong><p>'+h(point.movement)+'</p>';
-                if(reveal && point.cue) html+='<strong>Optional detail</strong><p>'+h(point.cue)+'</p>';
+                if(reveal && point.cue) html+='<strong>'+(point.move?'Story move · '+h(point.move.kind):'Optional detail')+'</strong><p>'+h(point.cue)+'</p>';
                 if(reveal && point.review) html+=point.review.trace?
                     '<strong>Passage selected from reply '+(point.review.replyIndex+1)+'</strong><p>'+h(point.review.trace)+'</p>':
                     '<p class="dv3-muted">No matching passage was confirmed in the reply.</p>';
@@ -341,6 +352,11 @@ export function mount(get, action) {
             editor.dispatchEvent(new Event('input',{bubbles:true}));
             editor.focus();
             return;
+        }
+        if (target.dataset.correct!==undefined) {
+            const s=get().state;
+            input.value=s?.heading?'You think I am heading for "'+s.heading.to+'". Correct that. ':'You read my play as "'+(s?.guest||'')+'". Correct that. ';
+            input.dispatchEvent(new Event('input'));input.focus();return;
         }
         if (target.dataset.experience) {
             const command=target.dataset.experience;

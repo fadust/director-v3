@@ -61,7 +61,7 @@ test('tone varies independently of the presence of a cue and keeps private conte
         const guidance=pacingPrompt(c,p,d,null);
         assert.match(guidance,phrase);
         assert.doesNotMatch(guidance,/buyer|doubt/);
-        assert.match(guidance,/No routine closing image/);
+        assert.match(guidance,/No routine closing description/);
         assert.match(pacingPrompt(c,p,d,{state:{cue:'Closing'}}),phrase);
     }
 });

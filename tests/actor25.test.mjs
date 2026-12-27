@@ -11,7 +11,7 @@ function scene(){
     return c;
 }
 const tag='\n<bbi_image>art\nmetadata</bbi_image>';
-const plan={theme:'Shop',scene:'Bread',question:'Trade?',plans:[],world:[],cast:[],offstage:[],cue,speaker,pace:'space',approach:'initiative'};
+const plan={move:{kind:'challenge',because:'Only two loaves remain.',changes:'The last buyer must outbid the regular.'},theme:'Shop',scene:'Bread',question:'Trade?',plans:[],world:[],cast:[],offstage:[],cue,speaker,pace:'space',approach:'initiative'};
 test('review and receipt survive a late image, while edits, swipes and time changes invalidate them',()=>{
     const c=scene(),d=record(c),reply=c.chat[0],p=position(c);
     reply.mes=reply.mes.replace('Fresh bread.','Fresh bread.'+tag);

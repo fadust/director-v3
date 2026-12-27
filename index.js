@@ -2,7 +2,7 @@ import { extension_prompt_types as types, extension_prompt_roles as roles, isGen
 import { hasPendingFileAttachment } from '../../../chats.js';
 import { user_avatar } from '../../../personas.js';
 import { group_generation_id, is_group_generating } from '../../../group-chats.js';
-import { KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, scenePrompt,
+import { KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, scenePrompt, experiencePrompt,
     holdPreview, swipeAnchor, reviewContext, playerReminder, pacingPrompt, generationScene, reviewReason, includesCue,
     continuationAnchor, extendReply,wantsQuiet,turnBoundary } from './story.js';
 import { planMessages, parsePlan, chatMessages, parseChat, consultation } from './agent.js';
@@ -154,7 +154,7 @@ async function run(kind, args={}, c=context(), mode='normal',incoming) {
     if (planning && c.chat.at(-1)?.extra?.bbs_internal_notice) return;
     const at=incoming?.at??pos.at;
     const r=reading(d,pos), controller=new AbortController();
-    const job={controller};
+    const job={controller,at};
     job.done=new Promise(resolve=>{job.finish=resolve;});
     if (planning) task=job;
     else chatJob=job;
@@ -172,7 +172,7 @@ async function run(kind, args={}, c=context(), mode='normal',incoming) {
             archiveAvailable:!!d.campaign || book?.text?.length>3650 || pos.cards.some(ch=>ch.description.length>4000/pos.cards.length),
             experience:d.experience?.theme, experienceChanged:r.experienceChanged,
             suggestThemes:planning && !d.experience,
-            personaChanged:!!r.latest && !r.frame && !r.experienceChanged, viewFrom:r.viewFrom, messages:r.messages,
+            personaChanged:r.personaChanged, viewFrom:r.viewFrom, messages:r.messages,
             guidance:r.note?.text ? r.note.mode+' · '+r.note.text : '',lastCue:r.receipt?.cue||'',watching:mode==='watch',...args};
         Object.assign(input,planningCast(c,pos,r.frame?.state));
         if((planning||args.spoilers)&&d.campaign){
@@ -195,6 +195,7 @@ async function run(kind, args={}, c=context(), mode='normal',incoming) {
                 }
             }
             const state=parsePlan(text,input);
+            if(state.withheld)note('Cue withheld · '+state.withheld);
             // A pitch belongs to the chooser, never to the next scene or to canon.
             if(input.suggestThemes){
                 const experience=d.experience??={theme:'',choices:[]};
@@ -208,7 +209,9 @@ async function run(kind, args={}, c=context(), mode='normal',incoming) {
                 guide(d,pos,''); noteId=d.notes.at(-1).id;
             }
             // A review that used a new player's line expires on editing that line.
-            remember(d,incoming??pos,{id:uid(),basis:pos.basis,state,noteId,mode,afterReply:!!args.afterReply});
+            remember(d,incoming??pos,{id:uid(),basis:pos.basis,state,noteId,mode,
+                // Any reading made before the player's next line is provisional, however it was started.
+                afterReply:!incoming});
             if(state.feedback)advice(d,incoming??pos,{kind:'warning',title:'Continuity',content:state.feedback});
             if(d.campaign){
                 const item=proposal(extractJson(text).value,input.scene,library.peek(d,pos));
@@ -277,7 +280,7 @@ function action(name,value) {
     if (name==='experience') {
         if (!d.enabled || working || task || chatJob || activeGeneration) return;
         const choice=d.experience??={theme:'',choices:[]};
-        const theme=String(value??'').trim().slice(0,450);
+        const theme=String(value??'').trim().slice(0,1200);
         if (choice.theme!==theme) {
             choice.theme=theme;
             choice.id=uid();
@@ -314,6 +317,8 @@ globalThis.storyDirectorV3Intercept = async (_chat,_size,_abort,type) => {
     round=batch;
     if (first && type!=='swipe' && type!=='regenerate') {
         const reason=reviewReason(before,anchor,d,mode);
+        // A review of a reply that was since edited or swiped can only be discarded.
+        if (task && task.at!==anchor.at) cancel('plan');
         if (task) await task.done;
         else if (reason) {
             note('Before reply · '+reason);
@@ -348,9 +353,10 @@ globalThis.storyDirectorV3Intercept = async (_chat,_size,_abort,type) => {
     const reminder=playerReminder(c,mode,settings().protectPlayer!==false);
     const delivery={};
     const pacing=quiet?'':pacingPrompt(c,pos,d,frame,delivery);
-    if (!boundary && !cast && !frame && mode==='normal' && !reminder && !pacing) return;
+    const theme=experiencePrompt(d.experience?.theme);
+    if (!boundary && !cast && !frame && mode==='normal' && !reminder && !pacing && !theme) return;
     const cue=frame?.state.cue||'';
-    const line=[cast,scenePrompt(cue,mode,frame?.state),reminder,pacing].filter(Boolean).join('\n');
+    const line=[theme,cast,scenePrompt(cue,mode,frame?.state),reminder,pacing].filter(Boolean).join('\n');
     pending={scope:pos.scope,frame:frame?.id,cue,line,at:pos.at,mode,
         narrator:pos.unified && pos.lead.id===c.characters[c.characterId]?.avatar ? pos.lead.name : null,
         skill:delivery.skill,reading:frameNow?.id,
@@ -364,13 +370,30 @@ const c=context(), E=c.eventTypes;
 const on=(event,fn)=>{if(event)c.eventSource.on(event,fn);};
 on(E.WORLDINFO_ENTRIES_LOADED,library.inject);
 on(E.GROUP_WRAPPER_STARTED,turns.start);
+let chosen;
+document.addEventListener('input',e=>{
+    if(!chosen || e.target?.id!=='send_textarea' || !e.target.value.trim() || activeGeneration)return;
+    const anchor=chosen;
+    chosen=null;
+    review(anchor);
+});
 function reviewCompleted(){
     const anchor=completed;
     completed=null;
-    if(!anchor || task)return;
+    if(!anchor || task?.at===anchor.at)return;
+    // A player hunting for a better swipe pays for one reading, once they start to answer it.
+    if(anchor.swipe && !document.querySelector('#send_textarea')?.value){
+        if(task)cancel('plan');
+        chosen=anchor;
+        return;
+    }
+    review(anchor);
+}
+function review(anchor){
     const c=context(),pos=here(c),d=c.chatMetadata?.[KEY];
     if(!d?.enabled || d.paused || !pos.available || anchor.scope!==pos.scope ||
         anchor.at!==pos.at || anchor.basis!==pos.basis)return;
+    if(task)cancel('plan');
     note('After reply · Reviewing completed scene');
     void run('plan',{afterReply:true},{...c,chat:c.chat.slice()});
 }
@@ -393,9 +416,9 @@ on(E.MESSAGE_RECEIVED,(_id,type)=>{
     const pos=here(c);
     turns.received(pos,c.chat[_id]);
     const reply=c.chat[_id];
-    if(!d.paused && reply===c.chat.at(-1) && reply?.mes?.trim() && !reply.is_user && !reply.is_system &&
-        !['swipe','regenerate'].includes(type)) {
-        completed={scope:pos.scope,at:pos.at,basis:pos.basis};
+    // A new swipe is a different scene to read. Browsing saved swipes stays local.
+    if(!d.paused && reply===c.chat.at(-1) && reply?.mes?.trim() && !reply.is_user && !reply.is_system) {
+        completed={scope:pos.scope,at:pos.at,basis:pos.basis,swipe:type==='swipe'};
     }
     const continued=pending?.continuation && pending.scope===pos.scope &&
         extendReply(d,pos,pending.continuation,c.chat.at(-1));

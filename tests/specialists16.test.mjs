@@ -135,6 +135,21 @@ test('private plans, visual data and proposed actions are not played evidence',a
     c.chat.push({name:'Mara',mes:'[PLAN]hide[/PLAN]I wait.<svt>hide</svt><trk>hide</trk><bbi_image>hide</bbi_image>**Suggested actions:** I swing my sword.'});
     assert.equal(evidence(c,position(c),null,[]).scene.at(-1).text,'I wait.');
 });
+test('Only a delivered clue in initiative gets fallback investigation help',()=>{
+ const {c,d}=create();
+ const frame=d.frames[0];frame.afterReply=true;
+ Object.assign(frame.state,{cue:'Mara notices the missing dial.',approach:'initiative',move:{kind:'clue'}});
+ c.chat.push({name:'Rowan',is_user:true,mes:'I sit down beside her.'});
+ const skill=offered=>{const delivery={};pacingPrompt(c,position(c),d,offered,delivery);return delivery.skill?.name};
+ assert.equal(skill(null),undefined);
+ assert.equal(skill(frame),'Mystery and investigation');
+ frame.state.approach='listen';assert.equal(skill(frame),undefined);
+ frame.state.approach='initiative';frame.state.move.kind='payoff';assert.equal(skill(frame),undefined);
+ frame.state.move.kind='clue';frame.state.specialist='psychology';
+ assert.equal(skill(frame),'Emotional disclosure');delete frame.state.specialist;
+ c.chat.at(-1).mes='I parry the slash with my dagger.';assert.equal(skill(frame),'Combat choreography');
+ c.chat.at(-1).mes='Please be quiet.';assert.equal(skill(frame),undefined);
+});
 test('current scene overrides a provisional skill',()=>{
  const {c,d,prompt}=create();
  Object.assign(d.frames[0],{afterReply:true});

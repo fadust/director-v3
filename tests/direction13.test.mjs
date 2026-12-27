@@ -11,7 +11,7 @@ const cast=()=>{
     const d=record(c);d.enabled=true;d.castConfig={roles:{'Riverside.png':'both'}};
     return {c,d};
 };
-const base={theme:'Work',question:'When?',scene:'Tea',world:[],cast:[],plans:[],offstage:[],pace:'shared',channel:'effect',speaker:'Kit',cue:'sealed proofs / ferry deadline'};
+const base={move:{kind:'challenge',because:'The ferry is leaving.',changes:'Kit may miss the contract.'},theme:'Work',question:'When?',scene:'Tea',world:[],cast:[],plans:[],offstage:[],pace:'shared',channel:'effect',speaker:'Kit',cue:'sealed proofs / ferry deadline'};
 test('Riverside receives Kit’s cue while the actor stays identifiable',()=>{
     const {c,d}=cast(),pos=position(c);
     const input=planningCast(c,pos);

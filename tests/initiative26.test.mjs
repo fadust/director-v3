@@ -17,7 +17,7 @@ test('short turn leaves room for the actual choice in the middle of a long cast 
  assert.equal(joined(messages.at(-2)),scene.at(-2).text);
 });
 test('gaps in long messages never become quoted evidence',()=>{
- const input={scene:[{id:5,name:'Mara',text:'f'.repeat(5200)}]};
+ const input={scene:[{id:5,name:'Mara',text:'f'.repeat(6200)}]};
  const text=joined(packet(input).scene[0]);
  assert.ok(text.includes(' … '));
  const x=read(input,['P1']);
@@ -39,7 +39,8 @@ test('a marked thought remains private even if a model offers its exact text as 
  const x=read(input,['She hides the other key.']);
  assert.deepEqual(x.unverified,['She hides the other key.']);
  assert.deepEqual(x.cast,[]);
- assert.match(joined(packet({...input,cards:[]}).scene[0]),/other key/);
+ assert.doesNotMatch(joined(packet({...input,cards:[]}).scene[0]),/other key/);
+ assert.match(packet({...input,cards:[]}).scene[0].privateThoughts[0],/other key/);
  assert.equal(packet({...input,viewFrom:1}).scene.length,0);
 });
 test('a marked Book warning never becomes a played event or displaces a real reply',()=>{

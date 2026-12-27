@@ -1,6 +1,72 @@
 # Director V3
 
-A standalone SillyTavern extension for card-based storytelling. An agent reads the chosen persona, cast, setting and selected exchange. It can hold back, develop a possibility for later or offer the next speaker a small detail. SillyTavern still writes and saves the actual reply.
+A standalone SillyTavern extension for card-based storytelling. An agent reads the chosen persona, cast, setting and selected exchange. It gives actors a concrete move when one would matter and leaves room for the cast to play the rest. SillyTavern still writes and saves the actual reply.
+
+> You are the creative Director of an immersive, personalized theme park. The player is your guest. The characters are your actors. The world is your stage. Understand the experience your guest has chosen, direct your actors to deliver it convincingly, create meaningful opportunities, and adapt to the guest's decisions. Preserve the illusion, continuity and freedom of participation. Never require the guest to follow your intended storyline.
+
+That statement now opens both the planning prompt and the private Director chat.
+
+## Alpha 30 · Following through on the chosen experience
+
+**What to expect.** Give the Director the experience you want and what should make it interesting. “Win a place on the crew by taking risks together” gives the actors more to play than “Join the crew.” Your character can spend a whole scene talking, working or exploring while the cast makes its own decisions. You can still refuse an offer, leave, change the experience or ask for quiet.
+
+**Behind the scenes.** The Director keeps the goal and its intended path together. It privately tracks parts that have barely happened. After two reviews without a move, it can give an overlooked actor a chance to address one of those gaps. An active scene can keep playing without interruption. Near a stated deadline, the Director looks for choices the actors have earned. Afterward it leaves missed outcomes open. Progress is a pacing estimate. It cannot certify that the story delivered every part of the request.
+
+**Specialists.** Social pressure can come from a witness or a contest over standing. A delivered initiative clue can use investigation guidance even when the player never asks a detective question. A clear current action or a skill the Director already chose takes precedence over this fallback.
+
+No new settings, requests or chat conversion. Free play and experiences without a destination keep their open pace.
+
+## Alpha 29 · Choosing when to direct
+
+**Does it change anything?** The Director can use any action that serves the chosen experience. Picking up a spoon usually needs no direction. Handing over the tasting spoon can matter if one cook has always refused to let the other decide how to season the dish. A loud interruption with no consequence can be skipped too.
+
+**What reaches the cast.** A new cue needs a recognized move, an established cause and a consequence for someone. The new `shift` kind covers changes in trust, standing or commitment. The Director judges the meaning. The extension checks that the fields are present, keeps the explanation private and still limits consecutive moves. A pause invites a fresh look without making an event compulsory.
+
+**Following your Experience.** Five stages now guide the pacing of the goal you choose. The same cast can lose status, rebuild it or pursue a different story. A quiet mood can stand on its own. Changing your Experience clears the previous stage and private arc from the new plan. The clock now recognizes a time such as 21:00 on a dated story day. Approaching a stated deadline favors following through on an existing opportunity. Time alone never earns a step. A quiet scene can be saved without inventing a question.
+
+The update needs no settings changes or chat conversion. It adds no requests. Earlier release notes below describe the behavior of those versions.
+
+## Alpha 28 · Moving the story
+
+**Story, not chores.** The speaking model plays daily work, moods, feelings and small talk without help. The Director only sends a direction that moves the story: a plot turn, event, clue, reveal, opportunity, challenge, clash, payoff or twist. Each one must grow from something played and change something for someone. Anything else is withheld and marked "Daily life, left to the cast". No more than two moves run together, unless a reveal or payoff is due. After three reviews without one the Director is asked for a turn of a new kind. The cast follows you first: if you walk off, the story goes with you and the move waits.
+
+**Where you are heading.** Before choosing a move the Director judges where you most probably want the story to go, from all your lines together, and names the words that show it. A quote you never wrote is dropped. This reading outranks its own plans. It is shown openly under **Scene**, with **Correct this** beside it.
+
+**Behind the story.** The Director settles one hidden matter for the story, what people believe instead and what could prove it, and keeps it the same while clues are played. You can solve it, use it or walk past it. It also keeps up to five causes still waiting for their effect and marks those that have waited long. Both are under **Plans** with spoilers revealed.
+
+**The long view.** A chosen experience now gets two or three running storylines led by different actors, with one coming forward per reply. When the experience has a destination, such as a change in how people see each other, the Director keeps a private compass: where everyone began, where they stand, and the ordinary pressure that comes next. The code sets the pace, not the model. Progress moves one step at a time, needs a few replies behind each step and stays level with the story's own clock, so a day that should end in acceptance does not get there by breakfast. The Director also keeps up to five things nobody has forgotten, such as a promise, a refusal or a hidden fault, and brings them back later. A storyline that ran for a while and then vanished unfinished is kept in mind too. When you are elsewhere, absent actors do something and leave a trace for you to find. All of it is under **Plans** with spoilers revealed. An experience can be up to 1,200 characters.
+
+**The cast knows your experience.** The speaking model now gets the text of your chosen experience with each reply, as a tone for ordinary scenes and never as something that has already happened. It gets no plans or secrets. If you write a secret or an ending into the experience, the cast can read it.
+
+**Instructions in five parts.** Everything the Director is told sits in `instructions.js`: Core, Experience, Free play, Solo and Group. Core always applies. Each chat adds Experience or Free play, and Solo or Group, so the Director never reads rules for a mode you are not using.
+
+Existing chats need no migration. The review stays a single request. Its instructions are longer than in Alpha 26, about 2,600 to 3,100 tokens depending on the kind of chat.
+
+## Alpha 27 · Adapting to the guest
+
+**Your answer counts.** After you respond to an opening, the next review records whether you took it up, watched it play out, turned it down or went another way. The Director sees the last four answers. A cue that repeats something you passed on is withheld. Story timeline shows your answer beside each cue.
+
+**Plans expire.** In free play the player decides how long a plan lives. Raising its subject or taking an offer about it keeps it. After four reviews without either it is retired, even if the Director renames it. Turning an offer down shortens that. It returns when you bring the subject up. With a chosen experience, minding your own business does not end a storyline, because the actors carry it among themselves. A refusal still does, and so does a next step that never comes. If you turn away from the subject of your experience, its tone carries on in whatever you do instead.
+
+**Experience progress.** A chosen experience keeps one line on what you have received so far, shown under **Scene**. The Director uses it to build, vary or pay off instead of repeating a beat. **How the Director reads your play** is shown there too. Use **Correct this** if it is wrong.
+
+**Clearer direction for actors.** When an actor takes the initiative, the speaking prompt now asks them to play the cue in that reply after answering you. A refusal, a departure or a request for quiet still removes it.
+
+**Fewer lost cues.** Everyday phrases such as “don't worry”, “actually, that's great” or “a quiet drink” no longer cancel a direction or silence the cast. Anyone the story has shown can act through a card that voices several people. Your persona never can. Settings → Diagnostics gives the reason when a cue is withheld.
+
+**Edits and swipes.** Swiping is free. The Director waits until you start writing your next line, then reads the swipe you kept. If you send a line without typing it, the reading happens on that send. An edited reply is read again on your next send. A review of text that has since changed is dropped at once, where it could previously delay a turn by up to 90 seconds. Editing a card, muting a group member or rewording your persona keeps the current plan, guidance and private chat.
+
+**The Director reads the story only.** In a reply marked by BaiBai Book, that is everything between `<bbs_start>` and `<bbs_end>`, before and after any `<bbi_image>`. The time header, narrator asides, image prompts and panels such as RIDE BOOKER are never sent to it. The tags still supply the story time. If a tag is missing, the reading starts at the top or runs to the end of the reply, without folded panels. Inside the story, `` Name: `thought` `` lines and *italic thoughts* reach the Director as private thoughts and are never treated as spoken. The latest reply is read whole up to 6,000 characters. Tested with Sun Rider v2.0.
+
+**Each actor wants something.** The Director keeps a private line on what up to six people are after, and carries it from turn to turn until play meets, blocks or changes it. The next cue grows out of one of them. Your persona is never on the list. See **Plans** with spoilers revealed. Groups keep the same note under each participant.
+
+**Actors act.** The Director favors two wants colliding in front of you over a character asking you to decide. After a refusal it plays the effect on whoever was refused. What you give, find, say or refuse is what the actors reach for next. The same prop does not lead two cues in a row.
+
+**Experience ideas** now describe kinds of story for the whole chat, such as intrigue or slow-burn romance, instead of a next scene.
+
+**Without BaiBai Book**, the review includes up to six of the Director's own dated notes on events older than the last ten messages.
+
+The launcher shows a dot while a review is running and when one needs attention. Existing chats need no migration. The review stays a single request.
 
 ## Alpha 26 · Following through
 
@@ -29,7 +95,7 @@ Each chat is its own ride. The Director stages the experience you choose through
 3. Click **Set experience**. The next review directs the cast using that choice. A change discards unplayed directions, keeps the conversation and leaves separate guidance in place. **Free play** clears the choice. You can keep playing without choosing anything.
 4. **Edit experience** changes course at any time between turns. **Ask for new ideas** runs a manual review on the Director connection. It leaves your chosen theme in place until you change it. If the model omits its proposals, the custom field still works.
 
-The choice and proposals live in chat metadata and travel with exports. They do not change character cards, campaign entries or connection profiles. The planner gets the chosen experience. Only the applicable cue goes to the speaker. The brief stays backstage. Private Director chat can discuss your choice. Ordinary scene guidance remains separate.
+The choice and proposals live in chat metadata and travel with exports. They do not change character cards, campaign entries or connection profiles. The planner gets the chosen experience. The speaking model gets its text too, as a tone for ordinary scenes and never as something that has already happened. Apart from that only the applicable cue goes to the speaker. Plans, secrets and the rest of the brief stay backstage. Private Director chat can discuss your choice. Ordinary scene guidance remains separate.
 
 Single-card chats use compact planning even when the card plays several characters. SillyTavern groups use the detailed cast and continuity instructions, with or without a world card. Both share the same decision rules. The Director can have an actor set terms, make an offer or complicate a situation. Your current line, quiet requests and boundaries still take priority.
 
@@ -109,7 +175,7 @@ Reveal spoilers to see comparisons, evidence, private advice and revisions. Manu
 
 ### Adaptive planning
 
-Turn on starts a review when needed. After that, sending a message or asking to Watch checks the settled scene before the speaking model runs. Typing, receiving a reply, editing, navigating swipes, pausing and withdrawing guidance never start a review on their own. The Director can request a check after two or three cast replies. It can check earlier when a cue reached the prompt, Watch begins, guidance changes, the viewpoint changes or the branch needs a new reading. It reads the intervening events together. The interval never advances fictional time.
+Turn on starts a review when needed. After that, sending a message or asking to Watch checks the settled scene before the speaking model runs. Typing, editing, browsing saved swipes, pausing and withdrawing guidance never start a review on their own. The Director can request a check after two or three cast replies. It can check earlier when a cue reached the prompt, Watch begins, guidance changes, the viewpoint changes or the branch needs a new reading. It reads the intervening events together. The interval never advances fictional time.
 
 A review may delay that turn. **Skip review** lets the speaking request proceed without waiting for the plan. A provider may still charge for work already accepted. Private chat can run while a review is in progress, with its own cancellation. Asking a question uses one consultation. Changing guidance takes effect at the next review. Use **Prepare story** for a fresh review right away.
 

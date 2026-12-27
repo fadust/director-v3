@@ -7,7 +7,7 @@
 #dv3-root button:disabled { opacity:.5; cursor:default; }
 #dv3-root :focus-visible { outline:2px solid #ead194; outline-offset:2px; }
 #dv3-launcher { position:fixed; right:24px; bottom:90px; z-index:10001; width:48px; height:48px; border-radius:50% !important; background:#cbb8ff !important; color:#21192e !important; font-size:22px !important; box-shadow:0 8px 24px #0009; touch-action:none; }
-#dv3-window { position:fixed; z-index:10000; left:calc(100vw - min(780px, 96vw)); top:7vh; width:min(748px,96vw); height:min(630px,86dvh); min-width:min(330px,100vw); min-height:min(350px,100dvh); max-width:100vw; max-height:100dvh; display:flex; flex-direction:column; resize:both; overflow:hidden; border:1px solid #57505f; border-radius:13px; background:rgba(31,30,38,.98); box-shadow:0 22px 60px #000a; container-type:inline-size; }
+#dv3-window { position:fixed; z-index:10000; left:calc(100vw - min(780px, 96vw)); top:7vh; width:min(748px,96vw); height:min(630px,86dvh); min-width:min(330px,100vw); min-height:min(350px,100dvh); max-width:100vw; max-height:100dvh; display:flex; flex-direction:column; resize:both; overflow:hidden; border:1px solid #57505f; border-radius:13px; background:#1f1e26; box-shadow:0 22px 60px #000a; container-type:inline-size; }
 #dv3-handle { display:flex; align-items:center; gap:8px; flex:none; padding:9px 12px; background:#302e38; cursor:grab; touch-action:none; user-select:none; }
 #dv3-handle strong { white-space:nowrap; }
 #dv3-handle button { padding:5px 9px; background:transparent; font-size:17px; }
@@ -104,3 +104,7 @@
 @container (max-width:460px) {
     #dv3-content .dv3-experience,#dv3-content .dv3-pitches li {flex-direction:column;align-items:flex-start;gap:7px}
 }
+#dv3-launcher[data-signal="busy"]::after, #dv3-launcher[data-signal="error"]::after { content:""; position:absolute; top:1px; right:1px; width:12px; height:12px; border-radius:50%; border:2px solid #21192e; background:#ead194; }
+#dv3-launcher[data-signal="error"]::after { background:#ff8f8f; }
+#dv3-content .dv3-guest button { padding:2px 8px; font-size:12px; }
+#dv3-content .dv3-arc { font-size:13px; margin-top:4px; }

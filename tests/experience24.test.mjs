@@ -20,8 +20,8 @@ test('chosen experience and temporary guidance coexist in single-card and group 
     const solo=planMessages({experience,guidance,afterReply:true,cards:[{name:'Mara and Theo'}]});
     const group=planMessages({experience,guidance,roster:[{name:'Mara'},{name:'Theo'}]});
     assert.ok(group[0].content.length>solo[0].content.length);
-    assert.doesNotMatch(solo[0].content,/Group direction/);
-    assert.match(group[0].content,/Group direction/);
+    assert.doesNotMatch(solo[0].content,/# Group/);
+    assert.match(group[0].content,/# Group/);
     for(const [sys,packet] of [solo,group]){
         assert.match(sys.content,/set terms, challenge, compete/);
         assert.match(sys.content,/private thought/);

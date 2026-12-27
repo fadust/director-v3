@@ -1,3 +1,4 @@
+import {readReply} from './story.js';
 // Avatar keys identify cards. Names are only used at the model boundary.
 export const roles=['character','world','narrator','both'];
 export const world=r=>r==='world'||r==='both';
@@ -27,11 +28,13 @@ export function roster(c,pos,state) {
     const hidden=openingIds(c,pos);
     const recent=c.chat.filter((m,i)=>!m.is_system&&!hidden.has(i)).slice(-6);
     const last=recent.at(-1);
+    // A name in a panel or a status line does not put anyone in the scene.
+    const told=recent.map(x=>(x.is_user?String(x.mes):readReply(x.mes).text).toLowerCase());
     return pos.members.map((m,i)=>{
         const observed=state?.participants?.find(x=>x.id===m.id);
         const presence=m.override!=='auto'?m.override:observed?.presence||'unknown';
         const direct=last?.is_user && addressed(String(last.mes),m.name);
-        const recentIndex=recent.findLastIndex(x=>x.original_avatar===m.id || (m.name && String(x.mes).toLowerCase().includes(m.name.toLowerCase())));
+        const recentIndex=recent.findLastIndex((x,n)=>x.original_avatar===m.id || (m.name && told[n].includes(m.name.toLowerCase())));
         const rank=(world(m.role)?140:0)+(direct?120:0)+(presence==='present'?60:presence==='away'?-60:0)
             +(presence==='remote'?30:0)+(recentIndex>=0?20+recentIndex:0)+(observed?.focus?10:0);
         return {...m,presence,direct,rank,index:i,book:pos.people[i].data?.extensions?.world||''};
