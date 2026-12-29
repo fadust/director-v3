@@ -1,8 +1,18 @@
 import {castConfig,openingIds} from './cast.js';
-import {selectSpecialist,specialists,afterCombat} from './specialists.js';
+import {selectSpecialist,specialists} from './specialists.js';
+/** BaiBai Book hides older messages once it has summed them up. They were played all the same. */
+export const wasPlayed=m=>!m.is_system || !!m.extra?.bbs_hidden;
 // Each checkpoint belongs to an exact played prefix. No raw chat copies or timestamps
 // are needed to recover the last compatible reading after a fork, edit or swipe.
 export const KEY = 'story_director_v3';
+/** Shortens at the end of a thought, or at least of a word. */
+// One limit for each kind of text, so nothing is accepted in one place and cut in the next.
+export const GUIDE_MAX=700, GENRE_MAX=400, QUESTION_MAX=4000;
+export const cut=(text,max)=>{
+    if (text.length<=max) return text;
+    const part=text.slice(0,max+1), end=Math.max(...['. ','; ',', ','! ','? '].map(s=>part.lastIndexOf(s)));
+    return (end>max*.6 ? part.slice(0,/[.!?]/.test(part[end]) ? end+1 : end) : part.replace(/\s+\S*$/,'')).slice(0,max).trim();
+};
 const clean = value => String(value ?? '').trim();
 // Book appends bookkeeping tags asynchronously. These can change after a
 // scene is accepted and should never reopen an already retired suggestion.
@@ -39,6 +49,9 @@ export function position(c, avatar = '') {
     const scope = JSON.stringify([group?.id ?? people[0]?.avatar, id, c.chatMetadata?.integrity, who]);
     const available = Boolean(id && people.length && c.chatMetadata);
     const keys = ['0'];
+    // The story up to the player's last line. What they told the Director hangs on this, so it
+    // outlives a swipe of the reply and another wording of that line.
+    let turn = '0';
     // Preserve existing 24.1 checkpoints once, only where a saved image changed the hash.
     const upgrading=data && !data.imageKeys;
     const imageKeys=data && (data.imageKeys??={});
@@ -49,6 +62,7 @@ export function position(c, avatar = '') {
         const key=keys.length+'.'+next.toString(36);
         if(upgrading && /<bbi_image\b/i.test(m.mes)) imageKeys[key]=checkpoint(m,hash,narrative(m.mes));
         hash=imageKeys?.[key]??next;
+        if (m.is_user) turn=keys.at(-1);
         keys.push(keys.length + '.' + hash.toString(36));
     }
     const at = keys.at(-1);
@@ -60,20 +74,38 @@ export function position(c, avatar = '') {
     const cast=castConfig(c.chatMetadata?.[KEY],group,people,keys);
     const speakers = group?cast.eligible.map(m=>m.name):people.filter(ch => !group?.disabled_members?.includes(ch.avatar)).map(ch => ch.name);
     const basis = mark(JSON.stringify(group?[cards,speakers,cast.members,cast.mode]:[cards,speakers]));
-    return {who, persona, keys, at, prefixHash:hash, scope, available, cards, speakers, basis, group,people,...cast};
+    return {who, persona, keys, at, turn, prefixHash:hash, scope, available, cards, speakers, basis, group,people,...cast};
 }
 export function record(c) {
     return c.chatMetadata[KEY] ??= {enabled:false, paused:false, frames:[], notes:[], messages:[], receipts:[], imageKeys:{}};
 }
+/** Whether something still belongs to this version of the story. */
+export const holds=(x,valid)=>valid.has(x.at) || (x.from!==undefined && valid.has(x.from));
+// Standing guidance and guidance for this scene live side by side. The end of a scene ends only its own.
+function guidanceOf(notes) {
+    let kept=null, scene=null, last;
+    for (const n of notes) {
+        last=n;
+        if (n.mode==='scene') scene=n.text?n:null;
+        else if (n.mode==='sceneOver') scene=null;
+        else if (n.text) kept=n;
+        else kept=scene=null;
+    }
+    const parts=[kept,scene].filter(Boolean);
+    if (!parts.length) return last && {...last,text:'',said:'',open:'',scene:null};
+    const line=n=>(n.mode==='scene'?'scene':'standing')+' · '+n.text;
+    return {id:parts.map(n=>n.id).join('+'),text:parts.map(n=>n.text).join('\n'),said:parts.map(line).join('\n'),open:parts.filter(n=>!n.private).map(line).join('\n'),
+        mode:parts.at(-1).mode,at:parts.at(-1).at,private:parts.some(n=>n.private),scene};
+}
 export function reading(data, pos) {
     const valid = new Set(pos.keys);
-    const own = x => x.who === pos.who && valid.has(x.at);
+    const own = x => x.who === pos.who && valid.has(x.at), said = x => x.who === pos.who && holds(x,valid);
     const latest = data?.frames.findLast(x => valid.has(x.at)) ?? data?.milestones?.findLast(x=>valid.has(x.at));
     const sameView = latest?.who === pos.who && latest.basis === pos.basis;
     const experienceChanged = sameView && latest.experienceId !== data.experience?.id;
     const frame = sameView && !experienceChanged ? latest : null;
-    const note = data?.notes.findLast(own);
-    const messages = data?.messages.filter(own) || [];
+    const note = guidanceOf(data?.notes.filter(said) ?? []);
+    const messages = data?.messages.filter(said) || [];
     const receipt = data?.receipts.findLast(own);
     // A change of viewpoint is a knowledge boundary. Prior material remains
     // available to the private planner but never becomes the new persona's chat.
@@ -123,12 +155,14 @@ export function add(list, pos, values, limit = 32) {
     list.push({at:pos.at, who:pos.who, ...values});
     if (list.length > limit) list.splice(0, list.length-limit);
 }
+/** Something the player said, which outlives another version of the latest reply. */
+export const addSaid=(list,pos,values,limit)=>add(list,pos,{from:pos.turn,...values},limit);
 // A fork gets a copy of the entire ST header. Remove events beyond the fork even if
 // the user later types the same words. Retain alternate swipes within the original chat.
 export function trimBranch(data, pos, identity) {
     if (data.origin && data.origin !== identity) {
         const valid = new Set(pos.keys);
-        for (const k of ['frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
+        for (const k of ['frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed','profiles','profileRuns','corrections']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
     }
     data.origin = identity;
 }
@@ -194,11 +228,30 @@ function visibleScene(c, pos, book, limit) {
     }
     return {scene,tracker,storyTime,pending};
 }
+// Spend the same allowance on history the Director cannot already see.
+// Keep a summary spanning the cut, since it may be the only record of earlier play.
+function olderBook(book,scene) {
+    const nodes=book?.nodes, edge=scene[0]?.id;
+    if (!nodes?.length || edge==null || !nodes.some(n=>Number.isInteger(n?.floorStart) && n.floorStart>=edge))
+        return book?.text?.slice(-3650);
+    const older=[];
+    let left=3650;
+    for (let i=nodes.length-1; i>=0 && left>0; i--) {
+        const n=nodes[i];
+        if (!n?.text || (Number.isInteger(n.floorStart) && n.floorStart>=edge)) continue;
+        const time=n.timeLabel || [...new Set([n.timeStart,n.timeEnd].filter(Boolean))].join(' - ');
+        const text=time ? '【'+time+'】'+n.text : n.text;
+        older.unshift(text.slice(-left));
+        left-=text.length+2;
+    }
+    return older.join('\n\n');
+}
 export function evidence(c, pos, book, lore) {
     const {scene,tracker,storyTime,pending}=visibleScene(c,pos,book,10);
-    const constant = c.chatMetadata?.[KEY]?.campaign || pos.group ? [] : pos.people
+    const own = c.chatMetadata?.[KEY]?.lore;
+    const constant = (own && !own.left) || pos.group ? [] : pos.people
         .flatMap(ch => ch.data?.character_book?.entries ?? []).filter(e=>e.enabled!==false && e.constant).map(e=>e.content);
-    return {scene, tracker, storyTime, book:[book?.text?.slice(-3650),...pending].filter(Boolean).join('\n'),
+    return {scene, tracker, storyTime, book:[olderBook(book,scene),...pending].filter(Boolean).join('\n'),
         lore:[...new Set([...lore,...constant].filter(Boolean))], persona:pos.persona,cards:pos.cards,speakers:pos.speakers};
 }
 // A swipe replaces the last answer. Plan against the last settled scene,
@@ -217,8 +270,9 @@ export function reviewReason(c,pos,data,mode='normal') {
     if (experienceChanged) return 'Experience changed';
     if (!frame) return 'New scene or viewpoint';
     if (frame.noteId!==note?.id) return 'Direction changed';
+    if (data.corrections?.some(x=>x.field==='reading' && !x.seen && x.who===pos.who && holds(x,new Set(pos.keys)))) return 'Reading corrected';
     if (frame.at===pos.at && !frame.extended) return '';
-    const replies=c.chat.slice(parseInt(frame.at,10)).filter(m=>!m.is_user && !m.is_system).length;
+    const replies=c.chat.slice(parseInt(frame.at,10)).filter(m=>!m.is_user && wasPlayed(m)).length;
     if (frame.extended && mode!=='continue') return 'Extended reply';
     if (!replies) return '';
     // This exact spot was read before a swipe or an edit changed the reply.
@@ -231,6 +285,8 @@ export function reviewReason(c,pos,data,mode='normal') {
 }
 
 export function includesCue(prompt,cue) {
+    // The prompt sets its own full stop behind a cue.
+    cue=String(cue??'').replace(/[.\s]+$/,'');
     if (!cue) return false;
     if (typeof prompt==='string') return prompt.includes(cue);
     if (Array.isArray(prompt)) return prompt.some(item=>includesCue(item,cue));
@@ -238,18 +294,36 @@ export function includesCue(prompt,cue) {
 }
 
 // Continue appends to the existing reply, changing its prefix key in place.
+export const carryLore=(lore,to)=>{for (const k of ['changes','asks','runs']) for (const x of lore[k]??[]) if (to.has(x.at)) x.at=to.get(x.at);};
+// The same story under new keys, after Continue or a correction in an older message.
+function carry(data,to) {
+    const move=x=>{if (to.has(x?.at)) x.at=to.get(x.at);if (to.has(x?.from)) x.from=to.get(x.from);};
+    const frames=[...data.frames,...(data.milestones??[])];
+    for (const k of ['receipts','notes','messages','specialists','presence','feedback','dismissed','profiles','profileRuns','corrections']) (data[k]??[]).forEach(move);
+    if (data.lore) carryLore(data.lore,to);
+    for (const f of frames) {
+        move(f);move(f.state?.uptake);
+        if (f.deliveries) f.deliveries=f.deliveries.map(d=>typeof d==='string'?to.get(d)??d:(move(d),d));
+    }
+}
+/** An older message was corrected in place. What came after it still belongs to this story.
+    The latest reply is left out: there the Director reads again. */
+export function carryEdit(data,before,pos,index) {
+    if (!data?.frames || before?.scope!==pos.scope || before.keys.length!==pos.keys.length || !(index>=0) || index>=pos.keys.length-2 ||
+        before.keys[index]!==pos.keys[index] || before.keys[index+1]===pos.keys[index+1]) return null;
+    const to=new Map(before.keys.map((key,i)=>[key,pos.keys[i]]).slice(index+1));
+    carry(data,to);
+    return to;
+}
 // Carry the old reading only as history, never offer its cue twice.
 export function extendReply(data,pos,before,last) {
     if (!last || last.is_user || last.name!==before.name || (last.swipe_id??0)!==before.swipe ||
         pos.keys.at(-2)!==before.parent || !narrative(last.mes).startsWith(before.text) ||
-        before.at===pos.at || !before.text) return false;
-    for (const list of [data.frames,data.receipts,data.notes,data.messages,data.specialists??[]]) {
-        for (const item of list) if (item.at===before.at) {
-            item.at=pos.at;
-            if (list===data.frames) item.extended=true;
-        }
-    }
-    return true;
+        before.at===pos.at || !before.text) return null;
+    for (const f of data.frames) if (f.at===before.at) f.extended=true;
+    const to=new Map([[before.at,pos.at]]);
+    carry(data,to);
+    return to;
 }
 export function continuationAnchor(c,pos) {
     const last=c.chat.at(-1);
@@ -288,7 +362,7 @@ export function guestResponse(c,pos,data) {
     const own=x=>x.who===pos.who && valid.has(x.at);
     const judged=[...(data.milestones??[]),...data.frames].filter(f=>own(f) && f.state.uptake).map(f=>f.state.uptake);
     const offers=judged.filter(u=>u.result!=='unplayed').slice(-4).map(({cue,result})=>({cue,uptake:result}));
-    const receipt=data.receipts.findLast(r=>own(r) && r.cue && c.chat.slice(parseInt(r.at,10)).some(m=>m.is_user && !m.is_system));
+    const receipt=data.receipts.findLast(r=>own(r) && r.cue && c.chat.slice(parseInt(r.at,10)).some(m=>m.is_user && wasPlayed(m)));
     const open=receipt && !judged.some(u=>u.at===receipt.at) ? {cue:receipt.cue,at:receipt.at,playedIn:parseInt(receipt.at,10)-1} : null;
     return {...(offers.length?{offers}:{}),...(open?{openOffer:open}:{})};
 }
@@ -306,63 +380,39 @@ function earlierReadings(c,pos,data) {
     const picks=all.length>6 ? Array.from({length:6},(_,i)=>all[Math.round(i*step)]) : all;
     return picks.map(([throughMessage,movement])=>({throughMessage,movement:movement.slice(0,170)}));
 }
-// Cheap protection even between adaptive reviews. Match a request made to the
-// cast, not a quiet street, a quiet drink, or someone else being told to hush.
-const LEAD=`(?:^|[.!?,;:"“'(*—–]\\s*|\\b(?:please|just|now|and|you)\\s+)`;
-const QUIET=new RegExp([
-    // A noun on its own. "A quiet room" or "quiet ale" asks for something else.
-    `\\b(?:want|need|(?:would|'d) like|have|give me|let me have)\\s+(?:(?:a|some|little|bit of|moment of|peace and)\\s+)*(?:quiet|silence)(?=\\s*(?:$|[.!?,;:"”'’)*]|(?:for|while|now|please|here|tonight|before|after|until|and|with|but|again|instead|time|moment)\\b))`,
-    `${LEAD}(?:be|stay|keep) quiet(?!\\s+about)`,
-    `\\b(?:ask|tell)\\w* (?:[\\w']+ ){1,3}to (?:be|stay|keep) quiet(?!\\s+about)`,
-    `\\b(?:please quiet|quiet,? please|no talking)\\b`,
-    `${LEAD}(?:don't (?:talk|speak)|stop talking)(?!\\s+(?:about|of|to|like|with)\\b)`,
-].join('|'),'i');
-export function wantsQuiet(c) {
-    const m=c.chat.at(-1);
-    if (!m?.is_user) return false;
-    const text=String(m.mes).replaceAll('’',"'");
-    const found=text.match(QUIET);
-    // A later question still wants an answer.
-    return !!found && !/[.!?"”*].*[?？]/s.test(text.slice(found.index+found[0].length));
-}
-export function turnBoundary(c,mode,quiet,actor) {
+export function turnBoundary(c,mode,actor) {
+    if (mode!=='watch') return '';
     const player=String(c.name1||'the player').replace(/[{}<>\r\n]/g,'').slice(0,100);
-    if(mode==='watch')return '[Watch · Only non-player characters can act. '+player+' has supplied no action. Leave their body, possessions, speech and decisions exactly where they were. If someone just asked them to do something, leave that task undone. Follow '+(actor?actor+' acting on their own initiative. Leave contested outcomes open.':'one NPC doing something they can do alone.')+' Stop before any response from '+player+'.]';
-    if(quiet)return '[The player asked for quiet. Give one brief, silent response, then stop. No dialogue, background update, repeated gesture or time jump.]';
-    if(mode==='normal' && c.chatMetadata?.[KEY]?.experience?.theme)
-        return '[Stay with the established cast and the player’s latest choice. Let the opening for a response come from what someone does. Keep any closing commentary in the card’s voice, aimed at one specific consequence. Skip recaps, unrelated interruptions and generic prompts for the player to continue.]';
-    return '';
+    return '[Watch · '+player+' does, says and decides nothing in this reply. That outranks any rule about carrying their actions forward. '+(actor||'Someone else')+' acts. Stop before '+player+' would answer.]';
 }
 // The player's own choice, so the cast can carry it through ordinary scenes.
 // Nothing the Director planned, guessed or hid belongs here.
+export const genreOf=data=>String(data?.genre?.text || data?.genre?.read || '').replace(/\s+/g,' ').trim();
+export function genrePrompt(genre) {
+    return genre ? '[Genre of this story: '+genre.replace(/[\[\]{}<>]/g,'')+' · It sets the tone and what is ordinary here. What was played wins.]' : '';
+}
+/** The longest Experience. Every place that saves, shows or sends one uses this. */
+export const EXPERIENCE_MAX=2500;
 export function experiencePrompt(theme) {
     const text=String(theme??'').replace(/\s+/g,' ').trim();
     if (!text) return '';
-    return '[The player chose this experience for the whole story: '+text.replace(/[\[\]]/g,'')+' · Let it color ordinary scenes, in what people want, say and do to each other. Treat it as creative direction. Nobody knows of it or names it. Start from established attitudes. While the player is busy, let actors make their own bids for what they want from each other. When time passes, carry routine activity forward. Let any outcome be earned. The latest player line and the character card come first.]';
+    return '[The player chose this experience for the whole story: '+text.replace(/[\[\]]/g,'')+' · It runs through every scene, in what people want, say and do to each other. Nobody knows of it or names it.]';
 }
+// A direction, the way a director gives it. The writing model finds the scene for it.
 export function scenePrompt(cue,mode,state) {
-    if(cue&&state?.actor)cue=state.actor+' · '+cue;
-    const floor=mode==='watch'?'No new player line. Honor prior choices. Silence is not consent. Let the cast handle its own affairs without writing the player. Keep to what the persona can perceive. Let the last exchange stand without recapping it. ':'';
-    if (!cue) return floor?'[Watch. '+floor.trim()+']':'';
-    if(state?.pace==='space' && state.approach==='respond')
-        return '[Optional scene detail · '+floor+'Answer the latest line first. Only if compatible, let this motive shape that answer: '+cue+'. Drop it if superseded. Leave the player free.]';
-    if(state?.pace==='space' && state.approach==='listen')
-        return '[Optional scene detail · '+floor+'Listen first. Only if the latest line opens room for it, draw on this motive: '+cue+'. Adapt it or leave it unspoken. Never override a boundary or decide the player’s response.]';
-    if(state?.pace==='space' && state.approach==='initiative')
-        return '[Direction for this reply · '+floor+'The latest player line comes first. The scene is wherever it puts them and at the time it gives. If they go somewhere, let time pass or look for something, follow them there and let them find a real answer. Then play this in the same reply if it can reach them there, through behavior and in your own words: '+cue.replace(/[.\s]+$/,'')+'. Use the latest line to update the move. If the action already happened, show only a consequence that still fits. If it cannot reach them, let it wait. Carry it as far as the actor alone can, and stop where the player can answer. If the latest line refuses it, leaves its people behind, or asks for quiet, let it go completely. Never quote this note or decide the player’s response.]';
-    if(state?.pace==='shared') {
-        return '[Optional scene detail · background only. '+floor+
-            'Keep the player’s action first. If still perceptible, let this shape something the cast is already doing. One brief '+(state.channel||'local context')+
-            ': '+cue+'. Omit if the player moves away, blocks the source, requests quiet, or contradicts this. Never interrupt, redirect, solicit a response, cut away or assign the player attention, feelings, words or actions.]';
-    }
-    return '[Optional scene detail · '+cue+'. '+floor+
-        'Use as subtext only if it fits. Answer the player first when they speak. Keep your own voice and leave the outcome open. Never quote the note.]';
+    const watch=mode==='watch'?'The cast goes on by itself.':'';
+    if (!cue) return watch?'[Watch. '+watch+']':'';
+    cue=cue.replace(/[.\s]+$/,'')+'.';
+    return '[Director: '+[watch,cue,state?.pace==='shared'
+        ? 'Only in the background, as one brief '+(state.channel||'local detail')+'. Nobody turns the scene towards it.'
+        : (watch?'':'The player’s line is answered first. A line that moves the story to another place or time leaves this move behind. ')+'How this comes about, who says what and how it looks is yours. What it tells you about them shows and is never spoken.'].filter(Boolean).join(' ')+']';
 }
 // Keep the player’s sentence authoritative, even when the planner takes a
-// back seat. No story content and no extra call to the Director.
+// back seat. No story content and no extra call to the Director. How the player's body
+// moves belongs to the user's own prompt. Their words, mind and decisions stay protected.
 export function playerReminder(c,mode,enabled=true) {
     if (!enabled || mode!=='normal' || !c.chat.at(-1)?.is_user) return '';
-    return '[Respect the latest player line. In their dialogue "I" is the player and "you" is the person addressed. Keep who does what exactly as stated. Preserve their stated conditions through the end of the reply. No character may undo them to reveal an outside event. Stay within what is perceptible. Respond without inventing a choice, reaction, or new task for the player.]';
+    return '[The player’s line stands as written. In what they say, "I" is the player and "you" is whoever they speak to. How far to carry it out follows the main prompt’s rules for the player’s character. If it has none, show only what they stated. Their words, thoughts and decisions are theirs alone. Let skipped questions rest unless something at stake now requires an answer.]';
 }
 // A card's opening situation can outlive the reply that resolved it. Recover
 // only the last performed, public detail once it leaves the short scene window.
@@ -383,7 +433,7 @@ function earlierDetail(c,pos,data,priorVisit=false) {
             const end=parseInt(f.at,10);
             for(let j=Math.max(f.viewFrom??0,end-6);j<end && j<c.chat.length-10;j++){
                 const m=c.chat[j];
-                if (!m.is_user || m.is_system) continue;
+                if (!m.is_user || !wasPlayed(m)) continue;
                 const text=narrative(m.mes).replace(trackers,'').replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
                 const jump=text.match(/\b(?:(?:a|one|two|three|several|\d{1,3}) (?:days?|weeks?|months?|years?) later|(?:the )?next (?:day|morning|evening|week|month|year))\b/i);
                 if (jump) timeHint=jump[0];
@@ -394,7 +444,7 @@ function earlierDetail(c,pos,data,priorVisit=false) {
         if(background!=='change' && !sharedReview?.trace) continue;
         const end=parseInt(f.at,10);
         const m=c.chat[end-1];
-        if(!m || m.is_user || m.is_system || m.name!==pos.speakers[0]) continue;
+        if(!m || m.is_user || !wasPlayed(m) || m.name!==pos.speakers[0]) continue;
         const text=readReply(m.mes).text.replace(trackers,'');
         const passage=[sharedReview?.trace,...(world??[])].find(s=>typeof s==='string' && s.length>=10 &&
             s.length<=180 && !/[<>{}\[\]\x00-\x1f`]/.test(s) && text.includes(s));
@@ -409,7 +459,7 @@ function earlierDetail(c,pos,data,priorVisit=false) {
 // Detect only the form of recent visible prose. Never quote a message in
 // the reminder or force a different speaker, tense or reply length.
 function repeatedOpening(c) {
-    const replies=c.chat.slice(-10).filter(m=>!m.is_user && !m.is_system).slice(-3);
+    const replies=c.chat.slice(-10).filter(m=>!m.is_user && wasPlayed(m)).slice(-3);
     if(replies.length!==3 || replies.some(m=>m.name!==replies[0].name)) return false;
     const starts=replies.map(m=>narrative(readReply(m.mes).text)
         .replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'')
@@ -427,65 +477,91 @@ export function pacingPrompt(c,pos,data,offered,delivery) {
     const observation=earlierDetail(c,pos,data);
     const last=c.chat.at(-1);
     const previous=!observation && last?.is_user && /[?？؟]/.test(last.mes) ? earlierDetail(c,pos,data,true) : '';
-    const past=observation?' [Past event, already played. This was observed earlier in the story. Do not replay it or assume it is still happening. Mention it only if asked and only in the past tense. Earlier observation '+JSON.stringify(observation)+']':
-        previous?.timeHint?' [Prior visit, historical evidence only. The following public event already happened and supersedes the card scenario. '+JSON.stringify(previous.passage)+' CURRENT SCENE begins '+previous.timeHint+'. The earlier scene is over. If asked about it, answer from memory in past tense and admit what remains unknown now. Otherwise omit it.]':
-        previous?' [Prior visit, historical evidence only. Never reset to the card opening. Ignore this excerpt entirely unless the question concerns it. If relevant, separate what was observed then from what can be verified now. Do not guess later outcomes. '+JSON.stringify(previous.passage)+']':'';
+    const past=observation?' [Already played, earlier in the story and over by now: '+JSON.stringify(observation)+']':
+        previous?' [An earlier visit, over by now. It replaces the card’s opening: '+JSON.stringify(previous.passage)+(previous.timeHint?' The present scene begins '+previous.timeHint+'.':'')+']':'';
     const {background,parallel,approach}=frame.state;
     const scene=visibleScene(c,pos,null,3).scene.filter(m=>m.id>=(frame.viewFrom??0));
-    const direct=selectSpecialist(scene);
     const clue=offered?.state.cue && offered.state.move?.kind==='clue' && offered.state.approach==='initiative';
-    const suggested=!between && !direct && !holdPreview(c,{afterReply:true}) && !afterCombat(scene) && !/\b(?:not tonight|pulls? away|no more|let go of me|ooc)\b/i.test(last?.mes||'') ? frame.state.specialist || (clue?'mystery':'') : '';
-    const skill=wantsQuiet(c)?null:specialists[direct||suggested];
-    const truce=!skill && afterCombat(scene) ? 'Leave dropped or sheathed weapons where they are. Hands that let go are empty. No spare weapon or repeated disarming. Answer from known motives.' : '';
+    // A fight is read from the words. For everything else the Director says what the moment is about.
+    // A preview cannot label the player's next exchange. A delivered move, its
+    // ongoing action or a review of this line can. A fresh fight is read live.
+    const current=!between && (offered || frame.at===pos.at || frame.state.playing);
+    const skill=specialists[selectSpecialist(scene) || (current && approach!=='listen' ? frame.state.specialist || (clue?'mystery':'') : '')];
     if(skill && delivery) delivery.skill=skill;
-    const variety=repeatedOpening(c)?' [Recent replies start alike. If the character speaks, start this reply directly with their words, before any name, gesture or attribution. Preserve intentional silence and the card’s format.]':'';
-    if(between && (skill||truce)) return '['+(skill?.hint||truce)+' Leave the player free to respond. Skip familiar background details.]'+past+variety;
-    if (between) return '[Stay with this exchange. Let people follow through on their own motives without waiting for permission or assigning the player work. Leave familiar background details out. If circumstances changed, show a fresh consequence through what someone can do now. No routine closing description of the surroundings.]'+past+variety;
-    if (!skill && !background && !parallel && !approach && !offered?.state.cue) return '';
-    // Private reasons and unseen facts never cross into the speaking prompt.
-    const voice=approach==='initiative' && offered?.state.cue ?
-        'Follow the direction for this reply as a motive of their own. Leave contested outcomes open. Never replay or add player speech or movement.' :
-        approach==='listen' ?
-        'Give the moment room. A specific human response can be enough. Avoid stock reassurance or a new demand.' :
-        approach==='initiative' ?
-        'Answer first. If the latest line allows it, act on a motive of their own. Adapt or drop any suggestion that no longer fits. Leave contested outcomes open. Never replay or add player speech or movement.' :
-        'Answer in character. Let the last exchange affect how they speak or what they do. Skip familiar advice and repeated offers.';
-    // Watch can be a pause in a personal exchange. Don't send the cast back
-    // to the card's opening just because there was no new player message.
-    const listeningPause=approach==='listen' && background==='quiet' && !c.chat.at(-1)?.is_user;
-    // A delivery alone isn't evidence. The Cast can also introduce a change
-    // without a cue. In either case let an observed change stand on its own.
-    const focus=offered?.state.cue ?
-        (approach==='listen'?'Let the player lead. No need to act on the motive yet.':'Show only the new consequence'+(approach==='initiative'?'':' if it fits')+'. Keep exact possession, agreements and witness limits. Skip the familiar setup.') :
-        listeningPause ?
-        'Continue locally with what someone here does next. Keep the wider world offstage this time. The opening situation is past history. Never rewind it.' :
-        background==='repeat' || background==='change' || frame.state.sharedReview?.trace ?
-        'Stay with the immediate exchange. The last background action has already played. Leave it completely out, even as another sound, further progress or silence. After a time jump show only a different outcome if relevant.' :
-        parallel?.unseen ?
-        'Stay with the people here. Let outside activity continue offstage unless the player asks or a new consequence directly changes what someone here can do. Omit updates and familiar sounds.' :
-        frame.state.pace==='space' ?
-        'Stay with the foreground. One response is enough. Let background activity continue offstage. Leave out incidental arrivals, ambient updates and repeated business.' :
-        'Bring the wider world back when something changes for someone here. Let it affect their actions instead of describing the surroundings again.';
-    const detail=(skill && suggested?'Only if still relevant to the latest line: '+skill.hint:skill?.hint)||truce||'If the player asks about events, answer from local observations. Separate past from present. Mark guesses as guesses.';
-    return '['+voice+' '+focus+' No routine closing description of the surroundings. '+detail+']'+past+variety;
+    // Watch can be a pause in a personal exchange. It never goes back to the card's opening.
+    const pause=!between && approach==='listen' && background==='quiet' && !last?.is_user;
+    const says=[approach!=='listen' && 'Play what these people want now, what they do about it and what it costs them, even during ordinary work.',
+        !between && ['repeat','change'].includes(background) && 'The last background business has already played. Leave it out.',
+        !between && background!=='repeat' && background!=='change' && parallel?.unseen && 'What goes on elsewhere stays there until it reaches someone here.',
+        pause && 'The opening situation is over.',skill?.hint,
+        repeatedOpening(c) && 'Recent replies start alike. Start this one differently.'].filter(Boolean).join(' ');
+    return ((says ? '['+says+']' : '')+past).trim();
 }
-// A background plan predates the new player line. Recheck at delivery. Look for
-// an instruction or a turn in the scene. Everyday lines such as "don't worry"
-// leave the direction standing, and the speaker still weighs it against the line.
-const TURNS=LEAD.replace('|you)',')');
-const TURN=new RegExp([
-    `${TURNS}stop\\b(?!\\s+(?:by|at)\\b)`,`\\b(?:want|need|have|(?:would|'d) like) (?:\\w+ )?to stop\\b(?! (?:by|at)\\b)`,
-    `${TURNS}(?:don't|do not)\\b(?!\\s+(?:worry|mind|forget|be (?:shy|afraid|sorry|silly|scared|a stranger)|you|we|they|i|tell me|know)\\b)`,
-    `\\bi (?:don't|do not) want (?:to|that|this|it|you|any)\\b`,
-    `\\b(?:leave me alone|forget (?:that|it|about it)|instead|i meant|change the subject|later that|next morning|hours later)\\b`,
-    `${LEAD}correction\\b`,
-    `${LEAD}actually\\b(?!,?\\s+(?:that's|that is|yes|sure|good|great|you're right|i (?:like|love|agree))\\b)`,
-    `\\b(?:we|i) leave(?=\\s*(?:$|[.!?,]|(?:for|through|by|to|now|together|(?:the |this )?(?:room|house|scene|building|place|city|town))\\b))`,
-    `\\bi apologi[sz]e\\b`,`\\bi'm sorry\\b(?!\\s+(?:about (?:your|his|her|their)|to hear|for your loss)\\b)`,
+// A prepared move waits only when the player's line puts the story somewhere else: they leave, time
+// passes, or they step out of the story. An objection is part of the scene. What it does to the move
+// is up to whoever makes it, never to a word list.
+const duration='(?:an?|half an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a few|many|some|several|a couple of|\\d+) (?:more |full |long |quiet |whole )?';
+const longSpan=duration+'(?:days?|nights?|weeks?|months?|years?)(?! (?:a|per|each|every) (?:day|week|month|year)\\b)';
+const span='(?:'+duration+'(?:minutes?|hours?)|'+longSpan+')';
+const ELSEWHERE=new RegExp([
+    '\\b(?:i|we) (?:(?:wait|stay|sleep|rest|travel) '+longSpan+'|sleep through the night)\\b',
+    '(?:^|[.!?:;,\\n*_—–])\\s*(?:then |and |so )?'+span+' (?:(?:has |have )?pass(?:es|ed)?|go(?:es)? by|went by)\\b(?!\\s+since\\b)',
+    '\\b(?:skip(?:ping)?|fast[ -]?forward|jump(?:ing)?) (?:ahead|forward|'+span+'|to (?:the )?(?:morning|dawn|evening|night|noon|midnight))\\b',
+    '\\b(?:i|we) (?:wait|stay|sleep|rest|work|travel|march|ride|sail)(?: [a-z]+){0,4} (?:(?:until|till) (?:the )?(?:morning|night|nightfall|noon|midnight|dawn|dusk|sunset|sunrise|evening)|for '+longSpan+')\\b',
+    `^\\s*[*_]*(?:at|by) (?:midnight|noon|dawn|dusk|sunrise|sunset|\\d{1,2}(?::\\d{2}|\\s*[ap]\\.?m\\.?))\\b`,
+    `\\b(?:an?|one|half an?) (?:minute|hour|day|week|month|year) later\\b`,
+    `\\booc\\b`,`^\\W*correction\\b`,`\\bi meant\\b`,
+    `\\b(?:later that|(?:the )?next (?:day|morning|evening|night|week|month|year)|(?:minutes|hours|days|weeks|months|years) later|after (?:\\d+|an?|some|several|a few|two|three|half an?) (?:minutes?|hours?|days?|weeks?|months?|years?)|time ?skip)\\b`,
+    `\\b(?:we|i) leave(?=\\s*(?:$|[.!?,]|(?:for|through|by|to|now|together|(?:the |this |my |our )?(?:room|house|home|scene|building|place|city|town|village|inn|tavern|bar|shop|market|school|office|station|camp|ship|party))\\b))`,
+    `\\b(?:we|i) (?:(?:go|head|walk|drive|ride) (?:home|away)|walk out)\\b`,
 ].join('|'),'i');
+// Giving an order is play. Staging an event or writing the cast's response directs the reply.
+// A stated situation followed by the player's actions fixes just the setup.
+const TAGGED=/\[\s*(?:director|ooc|narrator|scene)\b[^\]]*\]|\(\s*ooc\b|(?:^|\s)ooc\s*:/i;
+const TOLD="(?!(?:to|and|or|nor|about|for|with|in|on|at|from|by|into|onto|out|off|up|down|over|of|who|that|if|when|because|while|as|where|how|what|why|but|so|again|together|here|there|inside|outside|home|away|back|a|an|the|my|our|his|her|their|your|it|him|them|me|us|too|also|please|come|let|i|you|we)\\b)[\\p{L}']+";
+const BE='(?!(?:is|are|was|were|has|had|have|can|could|will|would|should|must|may|might|does|did|do|needs?|wants?)\\b)';
+export function direction(c,names=[],line=c.chat.at(-1)) {
+    if (!line?.is_user) return 'play';
+    const mes=String(line.mes??'').replaceAll('’',"'");
+    if (TAGGED.test(mes)) return 'full';
+    const others=[...new Set(names.flatMap(n=>[n,...n.split(/\s+/)]))].filter(n=>n.length>2 && !samePlayer(n,c.name1) && !/^(?:the|and|lady|lord|sir|mrs?|miss|captain|old|sergeant|doctor|dr)$/i.test(n))
+        .map(n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
+    // Speech is speech. What stands between asterisks is told, and bare words are told when speech has quotes.
+    const speech=/["“”]/, starred=!speech.test(mes) && mes.match(/\*[^*]+\*/g);
+    const told=starred ? starred.join(' . ').replaceAll('*','') : mes.replace(/["“][^"“”]*["”]/g,' ¶ ').replace(/["“][^"“”]*$/,' ¶ ');
+    const sure=!!starred || speech.test(mes) || c.chat.slice(-40).some(m=>m.is_user && speech.test(m.mes));
+    if (others && new RegExp(`(?:^|[.!?;,:¶\\n—–]|\\b(?:then|and|while|after|before|later|meanwhile|suddenly|until)\\b)\\s*(?:${others})\\s+(?:(?:then|just|now|slowly|quickly|suddenly|finally|only)\\s+)?${sure?'':BE}${TOLD}`,'iu').test(told)) return 'full';
+    if (setsScene(told)) return 'partial';
+    // Narrating an event needs no named actor. Keep quoted speech and the player's own actions out.
+    const passage=told.trim(), staged=/^then\s+/i.test(passage);
+    const words=passage.split(/\s+/).length, self=(passage.match(/\b(?:i|im|me|my|mine|we|our|us)\b/gi)||[]).length;
+    const event=(sure || staged) && !passage.includes('¶') && !/[?]\s*$/.test(passage) &&
+        words>=(staged?4:8) && self*40<=words &&
+        new RegExp(`^(?:then\\s+)?(?:the|a|an|there|it|outside|inside|meanwhile|somewhere|later|at|that|by|in|some|several${others?'|'+others:''})\\s+(?!,)`,'iu').test(passage);
+    return event?'full':'play';
+}
+export function directs(c,names,line) {
+    return direction(c,names,line)==='full';
+}
+// An outside circumstance before a first-person action can replace a preview.
+// A time phrase alone ("at noon I go home") only changes timing.
+function setsScene(text) {
+    const own=text.search(/\b(?:i|im|we)\b/i);
+    if (own<=0) return false;
+    const lead=text.slice(0,own).trim();
+    return /[,.;:]$/.test(lead) &&
+        /^(?:then\s+)?(?:the|a|an|there|it|outside|inside|at|by|in|only|some|several)\s/i.test(lead) &&
+        /\b(?:there|is|are|was|were|left|remain|remains|has|have|had)\b/i.test(lead);
+}
+const samePlayer=(name,player)=>String(player??'').toLowerCase().split(/\s+/).concat(String(player??'').toLowerCase()).includes(name.toLowerCase());
+export const DIRECTED='[The player directs this reply. What they wrote happens as they wrote it. What stands in OOC or after Director: is an instruction to you and is never spoken in the scene. Build the scene from their words alone.]';
 export function holdPreview(c,frame) {
     const m=c.chat.at(-1);
-    return !!(frame?.afterReply && m?.is_user && (wantsQuiet(c) || TURN.test(String(m.mes).replaceAll('’',"'"))));
+    // The player wrote this move and this line.
+    if (frame?.state?.yours) return false;
+    if (!frame?.afterReply || !m?.is_user) return false;
+    const told=String(m.mes??'').replace(/["“][^"“”]*(?:["”]|$)/g,' ¶ ');
+    return ELSEWHERE.test(told) || setsScene(told);
 }
 // A group swipe runs after the round closes. Restore its anchor only if a
 // saved variant of this very reply received the cue on the same chat prefix.

@@ -11,16 +11,13 @@ const setup=()=>{
     add(d.frames,p,{id:1,basis:p.basis,state:{speaker:'Mara',cue:'The oven is warm.',offstage:['Shop keys changed hands.']}});
     return {c,d,p};
 };
-test('retire a played Shared image but allow a new consequence, an ignored cue or a direct question',()=>{
+test('retire a played Shared image and never name it',()=>{
     const {c,d,p}=setup();
     const state=d.frames[0].state={background:'quiet',pace:'space',approach:'initiative',sharedReview:{frame:'a',trace:''}};
-    assert.match(pacingPrompt(c,p,d,null),/Stay with the foreground/);
+    assert.doesNotMatch(pacingPrompt(c,p,d,null),/already played/);
     state.sharedReview.trace='Another chair was stacked.';
     const after=pacingPrompt(c,p,d,null);
-    assert.match(after,/already played/);
-    assert.match(after,/player asks/);
     assert.doesNotMatch(after,/chair/);
-    assert.match(pacingPrompt(c,p,d,{state:{cue:'key exchange'}}),/new consequence/);
     state.sharedReview=undefined;
     state.background='change';
     assert.match(pacingPrompt(c,p,d,null),/already played/);
@@ -30,10 +27,9 @@ test('retire a played Shared image but allow a new consequence, an ignored cue o
 test('a personal pause keeps Watch local unless a new cue is actually offered',()=>{
     const {c,d,p}=setup();
     d.frames[0].state={approach:'listen',background:'quiet'};
-    assert.match(pacingPrompt(c,p,d,null),/Continue locally/);
-    assert.doesNotMatch(pacingPrompt(c,p,d,{state:{cue:'New arrival'}}),/Continue locally/);
+    assert.match(pacingPrompt(c,p,d,null),/opening situation is over/);
     c.chat.push({name:'Guest',is_user:true,mes:'What happened outside?'});
-    assert.doesNotMatch(pacingPrompt(c,position(c),d,null),/Continue locally/);
+    assert.doesNotMatch(pacingPrompt(c,position(c),d,null),/opening situation is over/);
 });
 test('a repetitive opening earns a style reminder without quoting chat or counting hidden replies',()=>{
     const {c,d}=setup();
@@ -52,32 +48,30 @@ test('a repetitive opening earns a style reminder without quoting chat or counti
     assert.doesNotMatch(varied,/Mara|tray|board|hidden/);
     assert.doesNotMatch(addLine('“Not quite.”'),/start alike/);
 });
-test('tone varies independently of the presence of a cue and keeps private context out',()=>{
+test('the approach adds no style of its own and keeps private context out',()=>{
     const {c,d,p}=setup();
-    for(const [approach,phrase] of [['listen',/Give the moment room/],['initiative',/motive of their own/],['respond',/Answer in character/]]){
+    for(const [approach,phrase] of [['listen',/^\[What goes on elsewhere/],['initiative',/Play what these people want now/],['respond',/Play what these people want now/]]){
         d.frames[0].state={approach,pace:'space',parallel:{unseen:'Mara knows the buyer.'},reason:'Private doubt'};
         assert.equal(playable(c,p,d),null);
         assert.equal(timeline(d,p)[0].approach,approach);
         const guidance=pacingPrompt(c,p,d,null);
         assert.match(guidance,phrase);
         assert.doesNotMatch(guidance,/buyer|doubt/);
-        assert.match(guidance,/No routine closing description/);
-        assert.match(pacingPrompt(c,p,d,{state:{cue:'Closing'}}),phrase);
+        assert.ok(guidance.length<175,guidance);
+        assert.doesNotMatch(guidance,/avoid|stock|specific|routine/i);
     }
 });
 test('pacing covers cast improvisation and Watch without naming what to avoid',()=>{
     const {c,d,p}=setup();
     d.frames[0].state={background:'repeat',pace:'space',parallel:{thread:'The crane',unseen:'Cargo seized'}};
     const quiet=pacingPrompt(c,p,d,null);
-    assert.match(quiet,/immediate exchange/);
+    assert.match(quiet,/already played/);
     assert.doesNotMatch(quiet,/crane|Cargo/);
-    assert.match(quiet,/player asks/);
     assert.equal(timeline(d,p)[0].background,'repeat');
     c.chat.push({name:'Guest',is_user:true,mes:'How much?'});
-    assert.equal(pacingPrompt(c,position(c),d,null),quiet);
-    assert.match(pacingPrompt(c,position(c),d,{state:{cue:'new sign'}}),/new consequence/);
+    assert.equal(pacingPrompt(c,position(c),d,null),quiet.replace('People act on what they want, without waiting to be asked. ',''));
     d.frames[0].state.background='quiet';
-    assert.match(pacingPrompt(c,position(c),d,null),/continue offstage/);
+    assert.match(pacingPrompt(c,position(c),d,null),/stays there until it reaches someone here/);
     assert.doesNotMatch(pacingPrompt(c,position(c),d,null),/Cargo seized/);
     d.paused=true;
     assert.equal(pacingPrompt(c,position(c),d,null),'');
@@ -123,7 +117,7 @@ test('a short history can recover only a performed public detail from this scene
     extend(1,true);
     assert.doesNotMatch(read(),/music stops/);
     c.chat.push({name:'Guest',is_user:true,mes:'Did the band finish?'});
-    assert.match(read(),/Prior visit, historical evidence only.*music stops/);
+    assert.match(read(),/An earlier visit, over by now.*music stops/);
     assert.doesNotMatch(read(),/Hidden|Invented|agent left/);
     c.chat[2].is_system=true;
     assert.doesNotMatch(read(),/music stops/);
@@ -136,10 +130,10 @@ test('Shared delivery and trace stay with the performed reply after a swipe',()=
     const frame=d.frames[0];
     Object.assign(frame.state,{pace:'shared',channel:'sound',cue:'oven bell'});
     c.chat.push({name:'Guest',is_user:true,mes:'I label jars.'});
-    assert.match(playerReminder(c,'normal'),/latest player/);
+    assert.match(playerReminder(c,'normal'),/The player’s line stands as written/);
     assert.equal(playerReminder(c,'watch'),'');
     assert.equal(playerReminder(c,'normal',false),'');
-    assert.match(scenePrompt('oven bell','normal',frame.state),/sound: oven bell.*blocks the source/);
+    assert.match(scenePrompt('oven bell','normal',frame.state),/oven bell\. Only in the background, as one brief sound/);
     c.chat.push({name:'Mara',mes:'The oven rings.'});
     assert.equal(playerReminder(c,'normal'),'');
     const after=position(c);
@@ -292,9 +286,9 @@ test('a story time jump is visible to the planner while Book markup stays out of
     const newRole=JSON.parse(planMessages({...input,personaChanged:true})[1].content);
     assert.equal(newRole.previous.sceneAtReview,undefined);
 });
-test('a new boundary suppresses provisional guidance only',async()=>{
+test('going somewhere else holds a prepared move back, and only that',async()=>{
  const {holdPreview}=await import('../story.js');
- for(const mes of ["I'd like a little quiet","Actually, leave that alone","I'm sorry","Next morning, we leave"]){
+ for(const mes of ['Next morning, we leave','Later that day I come back','I meant the other door']){
  const c={chat:[{is_user:true,mes}]};
  assert.equal(holdPreview(c,{afterReply:true}),true);
  assert.equal(holdPreview(c,{}),false);

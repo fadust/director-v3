@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planMessages,parsePlan,chatMessages} from '../agent.js';
+import {planMessages,chatMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 const group=scenarios=>({cards:scenarios.map((scenario,i)=>({name:'Actor'+i,scenario,description:'separate '+i})),roster:[]});
 const packet=input=>JSON.parse(planMessages(input)[1].content);
 test('planning shares an exact scenario across nonadjacent cards without mutating the originals',()=>{

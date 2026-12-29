@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planMessages,parsePlan,chatMessages} from '../agent.js';
+import {planMessages,chatMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 import {record,position,remember,playable,reviewReason,pacingPrompt,reading} from '../story.js';
 
 const state={theme:'Bread',question:'Whose loaf?',scene:'The oven is full.',cast:[],world:[],plans:[],offstage:[],
@@ -23,7 +24,7 @@ test('chosen experience and temporary guidance coexist in single-card and group 
     assert.doesNotMatch(solo[0].content,/# Group/);
     assert.match(group[0].content,/# Group/);
     for(const [sys,packet] of [solo,group]){
-        assert.match(sys.content,/set terms, challenge, compete/);
+        assert.match(sys.content,/initiative with a cue\. Without one, listen/);
         assert.match(sys.content,/private thought/);
         assert.equal(JSON.parse(packet.content).experience,experience);
         assert.equal(JSON.parse(packet.content).guidance,guidance);
@@ -50,4 +51,19 @@ test('redirection retains played facts while retiring the old opening, cue and s
     remember(d,pos,{id:'fresh',basis:pos.basis,state:{...state,sceneEnded:true}});
     assert.equal(reading(JSON.parse(JSON.stringify(d)),pos).frame.id,'fresh');
     assert.equal(d.experience.theme,'Family comedy');
+});
+test('an Experience of 2,500 characters arrives whole everywhere',async()=>{
+    const {start,pause}=await import('./cast-host.mjs');
+    const {ideasRequest}=await import('../ideas.js');
+    const long=('Life at the inn, rough and warm. '.repeat(80)).slice(0,2480).trim()+' THE LAST WORDS';
+    assert.ok(long.length>2450&&long.length<=2500);
+    const {h,log,say}=await start();
+    await h.action('enable',true);await h.settle();await pause();
+    await h.action('experience',long);assert.equal(h.data().experience.theme,long);
+    await say('i wait');await say('i wave');
+    assert.equal(JSON.parse(log.review.at(-1)[1].content).experience,long);
+    assert.ok(h.direction().includes('THE LAST WORDS'));
+    const pos={cards:[],persona:{name:'Rowan'},people:[],keys:['0']};
+    assert.ok(ideasRequest({chat:[]},pos,{experience:long})[1].content.includes('THE LAST WORDS'));
+    await h.action('experience','x'.repeat(3000));assert.equal(h.data().experience.theme.length,2500);
 });

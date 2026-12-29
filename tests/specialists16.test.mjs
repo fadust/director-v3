@@ -6,28 +6,31 @@ import {scenarios} from './scenarios16.mjs';
 
 const choose=(...text)=>selectSpecialist(text.map(text=>({text})));
 const positive=[
-    ['arc','I almost forgot the punishment.'],
-    ['psychology','Why you cry, is the bread stale?'],
-    ['social','You are not a noble anymore.'],
-    ['social','Try to also bow to each other.'],
     ['combat','I parry the slash with my dagger.'],
     ['combat','She blocks his blade with the rim of her shield.'],
     ['combat','He throws a punch at my ribs.'],
     ['combat','I sidestep the sword and try to shoulder him into the rail.'],
     ['combat','I knock the grip loose with the flat of my sword.'],
-    ['romance','I sit beside her and return her tentative affection.'],
-    ['mystery','I inspect the broken lock for signs of forced entry.'],
     ['tactics','I order covering fire while our scout flanks the sniper.'],
     ['tactics','I feint toward his shield and draw him away from the gate.'],
-    ['mystery','I compare the fingerprints to the marks on the glass.'],
-    ['mystery','I question the witness about her alibi.'],
-    ['romance','May I kiss you?'],
-    ['romance','I tell you I’m falling in love with you.'],
-    ['romance','I ask her out on a date.'],
-    ['politics','I bargain with the minister for a treaty.'],
-    ['politics','We offer the coalition two seats for their votes.'],
-    ['arc','I return to settle our old debt.'],
-    ['arc','After ten years I finally honor my oath.'],
+];
+// What these moments are about, the Director says. No word list decides it.
+const directors=[
+    'I almost forgot the punishment.',
+    'Why you cry, is the bread stale?',
+    'You are not a noble anymore.',
+    'Try to also bow to each other.',
+    'I sit beside her and return her tentative affection.',
+    'I inspect the broken lock for signs of forced entry.',
+    'I compare the fingerprints to the marks on the glass.',
+    'I question the witness about her alibi.',
+    'May I kiss you?',
+    'I tell you I’m falling in love with you.',
+    'I ask her out on a date.',
+    'I bargain with the minister for a treaty.',
+    'We offer the coalition two seats for their votes.',
+    'I return to settle our old debt.',
+    'After ten years I finally honor my oath.',
 ];
 const negatives=[
     'We discuss the fight we saw last night.',
@@ -66,14 +69,16 @@ const negatives=[
 test('specialists choose a single short hint for both group formats',()=>{
     for(const {setting,line,expected,id} of scenarios){
         const opening=setting.cast.map(c=>c[2]);
-        assert.equal(choose(...opening,line),expected,id);
-        assert.equal(choose(opening.join(' '),line),expected,id+' world');
+        const seen=['combat','tactics'].includes(expected)?expected:'';
+        assert.equal(choose(...opening,line),seen,id);
+        assert.equal(choose(opening.join(' '),line),seen,id+' world');
     }
     assert.equal(Object.keys(specialists).length,8);
     for(const {hint} of Object.values(specialists))assert.ok(hint.split(/\s+/).length<=60);
 });
-test('independent examples cover all six specialists',()=>{
+test('only a fight is read from the words',()=>{
     assert.deepEqual(positive.filter(([key,line])=>choose(line)!==key),[]);
+    assert.deepEqual(directors.filter(line=>choose(line)),[]);
 });
 test('mentions, harmless actions, refusal and historical references do not activate a specialist',()=>{
     assert.deepEqual(negatives.filter(line=>choose(line)),[]);
@@ -110,10 +115,8 @@ test('between reviews, hidden tags, card, viewpoint and silence stay out of the 
     assert.equal(prompt().skill,'Combat choreography');
     d.frames[0].viewFrom=c.chat.length-1;
     assert.equal(prompt().skill,undefined);
-    c.chat.push({is_user:true,mes:'I parry. Please be quiet.'});
-    assert.equal(prompt().skill,undefined);
-    c.chat.push({is_user:true,mes:'I kiss you back.'});
-    assert.match(prompt().text,/boundaries/);
+    c.chat.push({is_user:true,mes:'I parry the sword.'});
+    assert.match(prompt().text,/This is a fight/);
     d.paused=true;assert.equal(prompt().text,'');
 });
 test('a specialist label is branch-local and never counts as a shared story cue',()=>{
@@ -148,16 +151,24 @@ test('Only a delivered clue in initiative gets fallback investigation help',()=>
  frame.state.move.kind='clue';frame.state.specialist='psychology';
  assert.equal(skill(frame),'Emotional disclosure');delete frame.state.specialist;
  c.chat.at(-1).mes='I parry the slash with my dagger.';assert.equal(skill(frame),'Combat choreography');
- c.chat.at(-1).mes='Please be quiet.';assert.equal(skill(frame),undefined);
 });
 test('current scene overrides a provisional skill',()=>{
  const {c,d,prompt}=create();
  Object.assign(d.frames[0],{afterReply:true});
  d.frames[0].state.specialist='psychology';
  c.chat.push({name:'Rowan',is_user:true,mes:'How am I doing?'});
+ assert.equal(prompt().skill,undefined);
+ d.frames[0].state.playing='An unfinished exchange';
  assert.equal(prompt().skill,'Emotional disclosure');
  c.chat[c.chat.length-1]={name:'Rowan',is_user:true,mes:'I parry the slash with my dagger.'};
  assert.equal(prompt().skill,'Combat choreography');
- c.chat[c.chat.length-1]={name:'Rowan',is_user:true,mes:'Please be quiet.'};
+ // The Director chose for this scene. Somewhere else it no longer holds.
+ c.chat[c.chat.length-1]={name:'Rowan',is_user:true,mes:'We leave the house.'};
  assert.equal(prompt().skill,undefined);
+});
+test('a hint names the moment and what is fixed, the people and the genre decide the rest',()=>{
+    for(const [key,{hint}] of Object.entries(specialists)) {
+        assert.match(hint,/Who they are, what they want and this genre decide how it goes\.$/,key);
+        assert.doesNotMatch(hint,/consent|boundar|adults|respect|avoid|without|unless|gentl|preserve/i,key);
+    }
 });

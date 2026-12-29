@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planMessages,parsePlan,chatMessages} from '../agent.js';
+import {planMessages,chatMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 
 const scene=[
     {id:3,name:'Ada',text:'Ada already opened the door.'},

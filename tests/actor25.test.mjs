@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {add,mark,playable,position,reading,record,remember} from '../story.js';
-import {parsePlan} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 
 const speaker='Mara & Theo',cue='Mara names her price';
 function scene(){

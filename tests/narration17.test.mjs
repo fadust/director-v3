@@ -2,14 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {narratorNudge,sceneContext} from '../cast.js';
 import {position,record} from '../story.js';
-import {afterCombat,selectSpecialist,specialists} from '../specialists.js';
+import {selectSpecialist,specialists} from '../specialists.js';
 
-test('a truce keeps weapons down without starting combat or treating everyday truces as armed',()=>{
+test('a truce is no fight, and what anyone does with it is not written for them',()=>{
     const scene=[{text:'She lays her sword on the table.'},{text:'Truce. Explain yourself.'}];
-    assert.equal(afterCombat(scene),true);
     assert.equal(selectSpecialist(scene),'');
-    assert.equal(afterCombat([{text:'Truce over the last biscuit?'}]),false);
-    assert.equal(afterCombat([...scene,{text:'I pour tea.'}]),false);
     assert.match(specialists.mystery.hint,/witness testimony/);
 });
 
@@ -40,11 +37,11 @@ test('only a unified narrator receives the label and both group formats keep rec
         c.characterId=0;
         const narrator=sceneContext(c,position(c));
         assert.match(narrator,/"Wharf" is the narration label only/);
-        assert.match(narrator,/positions, injuries and clothing/);
+        assert.match(narrator,/Positions, injuries, clothing, objects/);
         c.characterId=1;
         const actor=sceneContext(c,position(c));
         assert.doesNotMatch(actor,/narration label/);
-        assert.match(actor,/where set down/);
+        assert.match(actor,/Write only the selected speaker/);
         c.characterId=0;
         d.castConfig.mode='individual';
         assert.doesNotMatch(sceneContext(c,position(c)),/narration label/);

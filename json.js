@@ -35,7 +35,16 @@ export function extractJson(raw) {
     if (fence && fence[1].includes('{')) s = fence[1];
     const start = s.indexOf('{');
     if (start === -1) return { ok: false, error: 'no JSON object found' };
-    s = s.slice(start);
+    // A brace in the prose before the answer closes again and holds no JSON. Go on behind it.
+    // An answer that was cut off never closes, so nothing inside it is taken for the whole.
+    for (let at = start; at !== -1;) {
+        const found = readObject(s.slice(at));
+        if (found.ok || !found.length) return found.ok ? found : { ok: false, error: 'unparseable JSON' };
+        at = s.indexOf('{', at + found.length);
+    }
+    return { ok: false, error: 'unparseable JSON' };
+}
+function readObject(s) {
     // Cut at the matching close brace when there is one.
     let depth = 0, inStr = false, esc = false, end = -1;
     for (let i = 0; i < s.length; i++) {
@@ -56,5 +65,5 @@ export function extractJson(raw) {
     if (value !== undefined) return { ok: true, value, repaired: false };
     value = tryParse(repair(candidate));
     if (value !== undefined) return { ok: true, value, repaired: true };
-    return { ok: false, error: 'unparseable JSON' };
+    return { ok: false, length: end + 1 };
 }

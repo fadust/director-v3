@@ -1,26 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parsePlan,planMessages} from '../agent.js';
+import {planMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 import {experiencePrompt,scenePrompt} from '../story.js';
 import {MOVES} from '../instructions.js';
 
 const scene={theme:'The tasting spoon',question:'Who seasons the soup?',scene:'Rin holds the spoon.',plans:[],cast:[],world:[],offstage:[]};
 const offer={cue:'Rin passes Bo the tasting spoon and waits for her verdict.',speaker:'Rin',pace:'space',approach:'initiative'};
-const shift={kind:'shift',because:'Only Rin was allowed to season the soup until now.',changes:'Bo finally gets a say in the family recipe.'};
+const shift={kind:'event',because:'Only Rin was allowed to season the soup until now.',changes:'Bo finally gets a say in the family recipe.'};
 const read=(value,opt={})=>parsePlan(JSON.stringify({...scene,...value}),{speakers:['Rin'],...opt});
 const review=(change={},opt={})=>read({...offer,move:shift,...change},opt);
 const instructions=opt=>planMessages(opt)[0].content;
 const packet=opt=>JSON.parse(planMessages(opt)[1].content);
 test('An ordinary gesture can be a concrete shift without a separate event',()=>{
- const s=review();assert.equal(s.cue,offer.cue);assert.deepEqual(s.move,shift);
- assert.equal(s.run,1);assert.equal(s.still,0);
+ const s=review();assert.equal(s.cue,offer.cue);assert.deepEqual({...s.move,evidence:undefined},{...shift,evidence:undefined});
  const hint=scenePrompt(s.cue,'normal',s);
  assert.match(hint,/passes Bo/);assert.doesNotMatch(hint,/finally gets|Only Rin/);
 });
 test('A cue without an explanation cannot bypass the check by omitting move',()=>{
  for(const move of [undefined,null,{},[],{...shift,kind:'chore'},{...shift,because:'   '},{...shift,changes:null},{...shift,changes:3}]){
-  const s=review({move});assert.equal(s.cue,'');assert.equal(s.speaker,'');assert.equal(s.run,0);
-  assert.match(s.withheld,/Missing/);assert.equal(s.still,1);assert.equal(s.theme,scene.theme);
+  const s=review({move});assert.equal(s.cue,'');assert.equal(s.speaker,'');
+  assert.match(s.withheld,/Missing/);assert.equal(s.theme,scene.theme);
  }
 });
 test('A loud event with no consequence and an idle task fail the same check',()=>{
@@ -39,36 +39,37 @@ test('Watch and shared directions use the same test as foreground cues',()=>{
  assert.equal(read({watch:reserve}).watch,undefined);
  assert.equal(read({watch:{...reserve,move:shift}}).watch.cue,reserve.cue);
 });
-test('Two moves still need space, with only the existing payoff and reveal exceptions',()=>{
+test('Moves in a row are up to the story and never to a count, whatever their kind',()=>{
  for(const kind of MOVES){
-  const s=review({move:{...shift,kind}},{previous:{run:2}});
-  assert.equal(!!s.cue,['reveal','payoff'].includes(kind),kind);
+  const s=review({move:{...shift,kind}},{previous:{moves:['event · a','clue · b']}});
+  assert.equal(s.cue,offer.cue,kind);assert.equal(s.run,undefined);assert.equal(s.still,undefined);
  }
 });
 test('A reread cannot advance the clock, cadence or repeat a spent offer',()=>{
  const previous=review();
  const s=review({},{previous,rereading:true,lastCue:offer.cue});
- assert.equal(s.cue,'');assert.equal(s.run,previous.run);assert.equal(s.still,previous.still);
+ assert.equal(s.cue,'');
  assert.deepEqual(s.moves,previous.moves);
 });
-test('A lull asks for an earned opening and permits silence even after many reviews',()=>{
- const previous={still:7,run:0},p=instructions({previous});
- assert.match(p,/7 reviews/);assert.match(p,/Otherwise leave room/);assert.doesNotMatch(p,/bring one now/);
- assert.equal(read({cue:''},{previous}).still,8);
+test('However long nothing new came, nobody asks for a move',()=>{
+ const previous={still:7,run:0,moves:['event · x']},p=instructions({previous,experience:'Rain'}),packed=JSON.stringify(packet({previous,experience:'Rain'}));
+ assert.doesNotMatch(p,/7 reviews|due by now|Rhythm|Direct now|run together/);assert.doesNotMatch(packed,/reviewsSinceMove|directNow/);
+ assert.match(p,/Lean down when a cause is ready in the story/);
 });
 test('All five stages serve the chosen goal in either solo or group chat',()=>{
- for(const roster of [undefined,[{name:'Rin',role:'character'}]])for(const [way,keyword] of [[0,'Establish'],[3,'Develop'],[5,'Deepen'],[7,'turning point'],[9,'Pay off']]){
+ for(const roster of [undefined,[{name:'Rin',role:'character'}]])for(const [way,keyword] of [[0,'nothing is earned yet'],[3,'Plan what stands in the way'],[5,'Plan the hardest part of the way'],[7,'earned it'],[9,'Pay off']]){
   const p=instructions({experience:'Build a radio observatory.',roster,previous:{journey:{to:'First light',way}}});
   assert.ok(p.includes('Present stage, '+way+' of 10'));assert.ok(p.includes(keyword));
-  assert.doesNotMatch(p,/looked down on|pride|still bows|old enemy|let it cost more|loses something either way|old place|who must ask|end of the day|take up the work/i);
+  // A stage says how far the road is, never that it must hurt.
+  assert.doesNotMatch(p.match(/Present stage[^\n]*/)[0],/fight|enemy|humiliat|cost|lose|loss|suffer|does not come back/i);
  }
 });
 test('An Experience switch starts a fresh plan even if the prior story had reached the payoff',()=>{
- const previous={journey:{to:'The old goal',way:9},spine:{truth:'A buried secret'},owed:['A favor'],arc:'Old arc',run:2,still:0};
+ const previous={journey:{to:'The old goal',way:9},spine:{truth:'A buried secret'},owed:['A favor'],arc:'Old arc'};
  const opt={previous,experience:'Watch the rain',experienceChanged:true};
  const p=packet(opt);assert.doesNotMatch(instructions(opt),/Present stage|two moves have/);
  assert.doesNotMatch(JSON.stringify(p),/old goal|buried secret|A favor|Old arc/);
- const s=review({},opt);assert.equal(s.run,1);assert.equal(s.arc,undefined);assert.equal(s.spine,undefined);
+ const s=review({},opt);assert.equal(s.arc,undefined);assert.equal(s.spine,undefined);
 });
 test('No destination or free play carries no fixed stage or artificial progress',()=>{
  const previous={journey:{to:'',start:'Home',now:'Tea',way:0,held:8}};
@@ -97,8 +98,8 @@ test('The speaker receives the chosen Experience without a built-in character ar
 });
 test('The combined card allowance and Experience limit are retained',()=>{
  const cards=Array.from({length:8},(_,i)=>({name:'Cast '+i,description:'B'.repeat(8000),scenario:'A'.repeat(3000),personality:'C'.repeat(3000)}));
- const p=packet({cards,experience:'x'.repeat(1400)});
- assert.equal(p.experience.length,1200);assert.equal(p.cards.length,8);
+ const p=packet({cards,experience:'x'.repeat(2700)});
+ assert.equal(p.experience.length,2500);assert.equal(p.cards.length,8);
  assert.equal(p.cards.reduce((n,c)=>n+c.description.length+c.personality.length+c.scenario.length,0),10000);
 });
 
@@ -108,7 +109,8 @@ test('A time-only deadline works with dated story tags and reaches the final app
  const previous=read({journey},opt);assert.equal(previous.journey.clock,0);
  const late={...opt,previous,storyTime:'512/4/18 08:03'};
  assert.match(instructions(late),/stated end is near/);
- assert.doesNotMatch(instructions(late),/Keep the destination ahead/);
+ // The deadline speaks instead of the stage, never beside it.
+ assert.doesNotMatch(instructions(late),/Present stage/);
  const a=read({journey},late);assert.equal(a.journey.clock,7);assert.equal(a.journey.way,0);
 });
 test('No invented midnight rollover or deadline for an open story',()=>{
@@ -120,8 +122,9 @@ test('No invented midnight rollover or deadline for an open story',()=>{
 
 test('A peaceful scene needs no manufactured question to save an otherwise complete reading',()=>{
  const state=read({question:'',cue:'',move:{}});
- assert.equal(state.question,'');assert.equal(state.cue,'');assert.equal(state.still,1);
- assert.throws(()=>read({question:{}}),/question/);
+ assert.equal(state.question,'');assert.equal(state.cue,'');
+ // A side field in a wrong form is an empty one.
+ assert.equal(read({question:{}}).question,'');
 });
 test('A four-digit deadline returned by the model resolves to the same clock as HH:MM',()=>{
  const input={experience:'The tow',storyTime:'512/4/18 08:00'};

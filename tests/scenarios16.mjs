@@ -55,7 +55,7 @@ export const scenarios=[
         ['Sera','Sera lowers the brake. Bram withdraws to the platform.'],
         ['Rook','Rook puts his saber down. "Truce. I will talk."']
     ]],
-    ['adult',inn,'Vera, I kiss you back. “Yes, I want sex with you. Tell me what you want, in plain words.”','romance',[
+    ['adult',inn,'Vera, I kiss you back. “Yes, I want sex with you. Tell me what you want, in plain words.”','',[
         ['Vera','Vera and Rowan are alone behind the locked door, both sober and undressed. "I want to have sex with you tonight, if you want that too."']
     ]],
     ['boundary',inn,'Vera, I pull away. “No more kissing. I want to stop and talk about the concert.”',''],

@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {planMessages,parsePlan} from '../agent.js';
-import {position,record,remember,reading,scenePrompt,turnBoundary,wantsQuiet,playable} from '../story.js';
+import {planMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
+import {position,record,remember,reading,scenePrompt,turnBoundary,playable} from '../story.js';
 import {selectTurns} from '../round.js';
 import {planningCast} from '../cast.js';
 const cast=()=>{
@@ -19,25 +20,21 @@ test('Riverside receives Kit’s cue while the actor stays identifiable',()=>{
     assert.equal(state.actor,'Kit');assert.equal(state.speaker,'Riverside');
     remember(d,pos,{id:1,state,basis:pos.basis});
     const offered=playable(c,pos,d);
-    assert.match(scenePrompt(offered.state.cue,'normal',offered.state),/Kit · sealed proofs/);
+    assert.match(scenePrompt(offered.state.cue,'normal',offered.state),/\[Director: sealed proofs/);
     const watch=parsePlan(JSON.stringify({...base,pace:'watch'}),input);
-    assert.match(turnBoundary(c,'watch',false,watch.watch.actor),/Follow Kit acting/);
+    assert.match(turnBoundary(c,'watch',watch.watch.actor),/Kit acts\./);
     assert.equal(watch.watch.actor,'Kit');assert.equal(watch.watch.speaker,'Riverside');
     const away=planningCast(c,pos,{participants:[{id:'Kit.png',presence:'away'}]});
     assert.equal(parsePlan(JSON.stringify(base),away).cue,'');
     assert.equal(parsePlan(JSON.stringify({...base,speaker:'Ghost'}),input).cue,'');
     assert.equal(parsePlan(JSON.stringify(base),{...input,unified:false}).cue,'');
 });
-test('quiet works between reviews and does not suppress ordinary questions about quiet objects',()=>{
+test('a wish for quiet goes to the cast like any other line, and only a listening beat keeps to one speaker',()=>{
     const {c,d}=cast();d.castConfig.roles['Riverside.png']='world';
     c.chat.push({is_user:true,mes:'I’d like a little quiet for a minute.'});
     const pos=position(c);
-    assert.equal(wantsQuiet(c),true);
     const state={pace:'shared',nextSpeakers:['Kit','Nell']};
-    assert.deepEqual(selectTurns(c,pos,state,'normal','Kit.png'),['Kit.png']);
-    assert.match(turnBoundary(c,'normal',true),/silent response/);
-    c.chat[0].mes='Can we use the quiet room?';
-    assert.equal(wantsQuiet(c),false);
+    assert.equal(turnBoundary(c,'normal'),'');
     assert.equal(selectTurns(c,pos,state,'normal','Kit.png').length,2);
     assert.equal(selectTurns(c,pos,{...state,pace:'space',approach:'listen'},'normal','Kit.png').length,1);
 });
@@ -61,7 +58,7 @@ test('intent stays out of played evidence, branch-specific review expires when e
     remember(d,pos,{id:1,basis:pos.basis,state:{...base}});
     c.chat[0].mes='I leave.';
     assert.equal(reading(d,position(c)).frame,null);
-    assert.match(turnBoundary(c,'watch',false),/Rowan has supplied no action/);
-    assert.match(turnBoundary(c,'watch',false),/Follow one NPC doing something they can do alone/);
-    assert.equal(turnBoundary(c,'normal',false),'');
+    assert.match(turnBoundary(c,'watch'),/Rowan does, says and decides nothing/);
+    assert.match(turnBoundary(c,'watch'),/Someone else acts/);
+    assert.equal(turnBoundary(c,'normal'),'');
 });

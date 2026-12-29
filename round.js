@@ -1,4 +1,4 @@
-import {readReply,wantsQuiet} from './story.js';
+import {readReply} from './story.js';
 import {roster} from './cast.js';
 export function selectTurns(c,pos,state,mode,current){
     const available=roster(c,pos,state).filter(m=>pos.eligible.some(e=>e.id===m.id)&&m.presence!=='away');
@@ -12,9 +12,11 @@ export function selectTurns(c,pos,state,mode,current){
     const present=available.filter(m=>m.presence==='present'||m.presence==='remote');
     const pool=present.length?present:available;
     const last=c.chat.findLast(m=>!m.is_user&&!m.is_system)?.original_avatar;
-    const hold=wantsQuiet(c)||state?.approach==='listen'||(state?.pace==='space'&&state?.approach!=='initiative');
-    const first=(hold?cue:null)||picks[0]||cue||pool.find(m=>m.id===current)||pool.find(m=>m.id!==last)||pool[0];
-    return hold?[first.id]:[first,...picks.slice(1)].map(m=>m.id);
+    const hold=state?.approach==='listen'||(state?.pace==='space'&&state?.approach!=='initiative');
+    // Whoever has a move prepared gets a turn to make it.
+    const prepared=mode==='watch'?state?.watch?.cue||state?.cue:state?.cue;
+    const first=(hold||prepared&&!picks.includes(cue)?cue:null)||picks[0]||cue||pool.find(m=>m.id===current)||pool.find(m=>m.id!==last)||pool[0];
+    return hold?[first.id]:[first,...picks.filter(m=>m!==first)].slice(0,picks.length||1).map(m=>m.id);
 }
 // ST drafts the native round first. Decline unwanted drafts before the
 // provider call; request missing speakers after ST releases its wrapper.

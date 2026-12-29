@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePlan,parseChat,planMessages} from '../agent.js';
+import {parseChat,planMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 import {position,record,remember,add,reviewReason,generationScene,evidence,playable,includesCue,extendReply,continuationAnchor,reviewContext,pacingPrompt} from '../story.js';
 
 const plan={theme:'Trust',question:'Ready?',scene:'Store',plans:[],cast:[],world:[],offstage:[],reviewAfter:3,approach:'initiative'};
@@ -46,7 +47,7 @@ test('a quiet scene uses the bounded interval while Watch or changed direction c
         c.chat.push({name:'Ari',is_user:true,mes:'Please.'},{name:'Nell',mes:'Answer '+i});
         assert.equal(!!due(),i===3);
         assert.equal(due('watch'),'Watch begins');
-        assert.match(pacingPrompt(c,position(c),d,null),/own motives/);
+        assert.doesNotMatch(pacingPrompt(c,position(c),d,null),/People act on what they want/);
     }
     add(d.notes,position(c),{id:22,text:'Go slowly'});
     assert.equal(due(),'Direction changed');
@@ -81,7 +82,7 @@ test('a continuation carries history but never replays the same cue',()=>{
     assert.equal(due(),'Extended reply');
     assert.equal(reviewContext(c,now,d).rereading,undefined);
     c.chat[0].mes='An unrelated answer.';
-    assert.equal(extendReply(d,position(c),anchor,c.chat[0]),false);
+    assert.ok(!extendReply(d,position(c),anchor,c.chat[0]));
 });
 test('an old result and a dropped time jump remain historical on a return visit',()=>{
     const {c,d}=setup();
@@ -98,7 +99,7 @@ test('an old result and a dropped time jump remain historical on a return visit'
     save({background:'quiet'});
     c.chat.push({name:'Ari',is_user:true,mes:'What changed?'});
     const prompt=()=>pacingPrompt(c,position(c),d,null);
-    assert.match(prompt(),/result was posted.*CURRENT SCENE begins a week later/);
+    assert.match(prompt(),/result was posted.*The present scene begins a week later/);
     assert.doesNotMatch(prompt(),/private aside/);
     c.chat[2].is_system=true;
     assert.doesNotMatch(prompt(),/week later/);

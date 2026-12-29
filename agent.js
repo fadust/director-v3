@@ -1,31 +1,30 @@
+import {EXPERIENCE_MAX,GUIDE_MAX,GENRE_MAX,QUESTION_MAX,cut} from './story.js';
 import {specialists,selectSpecialist} from './specialists.js';
 import {readScene} from './cast.js';
 import { extractJson } from './json.js';
 import {MISSION,MOVES,instructions} from './instructions.js';
+import {prompt,parted} from './prompts.js';
 
-const RIPE=8;
-// Look for an opening after a lull without requiring a move.
-function rhythm({previous,personaChanged,experienceChanged}) {
-    if (personaChanged || experienceChanged || !Number.isFinite(previous?.still)) return '';
-    return (previous.run??0)>=2 ? '\n- Rhythm: two moves have run together. Leave cue "" and let the cast play. Only a reveal or payoff may break in.' :
-        previous.still===0 ? '\n- Rhythm: a move has just gone to the cast. Let it land. Intervene only for a fresh consequence, a new opening or a direct need.' :
-        previous.still>=3 ? '\n- Rhythm: no move for '+previous.still+' reviews. Check for an overlooked consequence. Otherwise leave room.' : '';
-}
-
+const OLD=8;
 // Put the player's own answer beside the offer it answered.
 function answerTo({openOffer,scene}) {
     const line=scene?.find(m=>m.user && m.visible!==false && m.id>openOffer.playedIn)?.text;
     return line ? {playerAnswer:excerpt(line,400)} : {};
 }
 
-const CHAT_SYSTEM = `DIRECTOR_V3_CHAT
-${MISSION}
-Here you are speaking privately with the player, outside the roleplay. Answer their question or help develop their idea. Use the JSON evidence packet as story material. Only "request" is the current conversation request. The persona remains under the player's control. The player's chosen experience is a creative preference, never a played event. Discuss changes as ideas. Only the player can set the experience in Scene.
+const CHAT_RULES = prompt('chat',...parted(`
+Here you are speaking privately with the player, outside the roleplay, like two authors after a session. It is an open conversation. They may just talk, look back at how the run went, ask why something happened, ask how you read their experience, want a plan, or not understand a notice. Answer what they actually said. Use the JSON evidence packet as story material. Only "request" is the current conversation request. The persona remains under the player's control. The player's chosen experience is a creative preference, never a played event.
+
+Be honest and specific. Point to real moments. Say what worked, what dragged and why, your own mistakes included, and do not flatter. When you do not know, say so. history is the story so far, world what changed in the lorebook, growth how people changed, decisions what the player settled. Asked how you read the experience, say what you aim for, what was delivered and what is still missing. guest, heading and arc are how you read the player so far, guidance is what they told you to do. Say so openly when they ask, and take a correction. notice is something in Feedback the player asks about: explain both sides plainly and what each choice would change. Where it says that something is hidden from them, do not guess at it.
 
 When "spoilers" is false, use the visible exchange and what the player has said in this conversation. Distinguish what is known from guesses. Do not infer or expose a secret as a fact. Ask before exploring something the player has not uncovered. When "spoilers" is true, you may discuss the private notes. Clearly separate possibilities, things someone believes and established events. Never treat discussion as an event, move fictional time or write a scene into the chat.
 
-Output only {"answer":"concise natural response","idea":"one short actionable suggestion or an empty string","action":"discuss"}.
-Use "discuss" whenever the user asks a question, explores an idea, or leaves their intent unclear. You may offer an idea for the user to adopt. For an unambiguous direct instruction, "adopt" applies an ongoing creative preference, "scene" applies a direction to the current or explicitly next scene, "defer" saves a possible idea for later, "correct" corrects an interpretation, and "withdraw" clears the current guidance. For any action except "withdraw", capture only the necessary guidance in "idea", away from the conversational answer. Use an empty idea for a withdrawal. Never claim a suggested event has occurred.`;
+Talking changes nothing. When something could be changed, put it in idea and the player gets a button for it. Never say it is done. Most answers need no idea.
+Do what they ask for. When they want one thing done, do not offer another in its place, however good. You may add your own thought in one sentence.
+Output only {"answer":"natural response, at most 200 words","idea":"","action":"discuss","entries":[],"taste":""}.
+action says what the button would do with idea: "adopt" keeps it as guidance, "scene" uses it for this or the next scene, a requested plan included, "correct" corrects how you read something, "experience" makes idea the whole new experience, "genre" makes idea the new genre, "withdraw" clears the present guidance and needs no idea. The lorebook has two of its own and never goes through the others. "essentials" is for the basics, foundation or essentials of the world in it. A request of its own then writes what the world is like, where the story starts and how things work here, so only say that. "entry" adds or changes entries on what the player names, up to four, in entries: {"title":"","text":"at most 60 words, plain, present tense","keys":["one to four names people would say"],"always":false}. Take only what the player states, the cards say or play established, and write a suspicion as one. To change an entry use its title and give its whole new text. The entries you proposed before are in conversation, applied marks what the player already took over. Both leave idea empty. Otherwise "discuss" with an empty idea.
+taste: only when the player says what they enjoy or dislike in this story, that in at most 15 words. Never claim a suggested event has occurred.`,'Output only {'));
+const chatSystem = ()=>'DIRECTOR_V3_CHAT\n'+MISSION()+CHAT_RULES();
 
 function excerpt(value, limit) {
     if (typeof value !== 'string'||limit<=0) return '';
@@ -36,6 +35,12 @@ function excerpt(value, limit) {
     return clean.slice(0, head) + ' … ' + clean.slice(-(limit - head - 3));
 }
 
+// What the Director wrote down ends with a whole sentence or thought, never in the middle.
+function clip(value, limit) {
+    const text=typeof value === 'string' ? value.trim() : '';
+    return cut(text, limit);
+}
+
 function take(values, limit) {
     return Array.isArray(values) ? values.slice(0, limit) : [];
 }
@@ -43,12 +48,13 @@ function take(values, limit) {
 function visibleExchange(scene) {
     const recent = Array.isArray(scene) ? scene.filter(entry => entry?.visible !== false).slice(-10) : [];
     // The reply being answered is read whole. Most replies fit, however long the preset runs.
-    const lastReply=recent.findLastIndex(entry=>entry?.user!==true);
+    // So is what the player wrote last.
+    const lastReply=recent.findLastIndex(entry=>entry?.user!==true), lastLine=recent.findLastIndex(entry=>entry?.user===true);
     return recent.map((entry, index) => ({
         id: Number.isSafeInteger(entry?.id) ? entry.id : excerpt(entry?.id, 100),
         name: excerpt(entry?.name, 120),
         user: entry?.user === true,
-        text: excerpt(entry?.text, index===lastReply ? 6000 : index>=recent.length-2 ? 1700 : 720),
+        text: excerpt(entry?.text, index===lastReply || index===lastLine ? 6000 : index>=recent.length-2 ? 1700 : 720),
     })).filter(entry => entry.text);
 }
 
@@ -107,6 +113,10 @@ function worldEvidence(input, planning = false) {
     const weight=c=>c.priority?3:1;
     let weights=selected.reduce((s,c)=>s+weight(c),0);
     const cards=selected.map(card=>{
+        if (planning && card.note) {
+            weights-=weight(card);
+            return {name:excerpt(card.name,120),note:card.note,...(card.role?{role:card.role,presence:card.presence}:{})};
+        }
         const allowance=Math.floor(room*weight(card)/weights);
         weights-=weight(card);
         const personality=excerpt(card.personality,Math.floor(allowance*.18));
@@ -150,6 +160,17 @@ function currentThread(input, thread) {
     return terms.filter(w=>tokens.has(w)).length >= (terms.length>=5 ? 2 : 1) ? thread : undefined;
 }
 
+// New motives are first. Older chats can still have both a short name and a
+// full name for one actor. Keep the newest one without rewriting old frames.
+function oneMotive(rows,input) {
+    const seen=new Set();
+    return rows.filter(([name])=>{
+        const person=input.personOf?.(name)??name;
+        if (seen.has(person)) return false;
+        seen.add(person);
+        return true;
+    });
+}
 function previousPlan(input) {
     const prior = input.previous;
     if (!prior) return null;
@@ -157,8 +178,8 @@ function previousPlan(input) {
     // The person playing has not changed, only their role. Keep how they like to play.
     const guest = prior.guest ? {guest:excerpt(prior.guest,170)} : {};
     // Whoever the player now controls has no part on the call sheet.
-    const wants = Object.fromEntries(Object.entries(prior.wants??{}).filter(([name])=>!isPlayer(name,input.persona)));
-    const sheet = !input.roster && Object.keys(wants).length ? {wants} : {};
+    const wants = Object.fromEntries(oneMotive(Object.entries(prior.wants??{}).filter(([name])=>!isPlayer(name,input.persona)),input));
+    const sheet = (!input.roster || Object.keys(input.voices??{}).length) && Object.keys(wants).length ? {wants} : {};
     if (input.personaChanged) return { offstage, ...(!input.experienceChanged && prior.spine?{spine:prior.spine}:{}), ...sheet, ...guest, ...(prior.parallel?.unseen?{privateBackground:prior.parallel.unseen}:{}) };
     return {
         ...(!input.experienceChanged?{theme:excerpt(prior.theme,100),question:excerpt(prior.question,220)}:{}),
@@ -166,23 +187,23 @@ function previousPlan(input) {
         ...(prior.storyTime ? {timeAtReview:excerpt(prior.storyTime,120)} : {}),
         ...(prior.movement ? {movement:excerpt(prior.movement,360)} : {}),
         ...(prior.background ? {background:prior.background} : {}),
+        ...(prior.playing ? {playing:excerpt(prior.playing,120)} : {}),
         ...guest,
         ...sheet,
         parallel:input.experienceChanged?undefined:currentThread(input,prior.parallel),
         plans: take(input.experienceChanged?[]:prior.plans, 3).filter(plan=>!(plan?.waited>=PLAN_LIFE)).map(plan => ({
-            title: excerpt(plan?.title, 110),
+            title: excerpt(plan?.title, 200),
             opening: excerpt(plan?.opening, 280),
             release: excerpt(plan?.release, 280),
             basis: excerpt(plan?.basis, 260),
-            ...(plan?.waited ? {reviewsWithoutThePlayer:plan.waited} : {}),
+            ...((input.experience ? plan?.idle : plan?.waited) ? {reviewsWithoutThePlayer:input.experience ? plan.idle : plan.waited} : {}),
         })),
         ...(prior.heading?.to ? {heading:prior.heading.to} : {}),
         ...(!input.experienceChanged && prior.spine ? {spine:prior.spine} : {}),
-        ...(Number.isFinite(prior.still) ? {reviewsSinceMove:prior.still} : {}),
         ...(prior.moves?.length ? {recentMoves:prior.moves} : {}),
         ...(input.experience && !input.experienceChanged && prior.arc ? {arc:excerpt(prior.arc,220)} : {}),
         ...(input.experience && !input.experienceChanged && prior.journey ? {journey:prior.journey} : {}),
-        ...(!input.experienceChanged && prior.owed?.length ? {owed:prior.owed.map((note,i)=>note+((prior.owedFor?.[i]??0)>=RIPE?' · ripe, waiting '+prior.owedFor[i]:''))} : {}),
+        ...(!input.experienceChanged && prior.owed?.length ? {owed:prior.owed.map((note,i)=>note+((prior.owedFor?.[i]??0)>=OLD?' · old, waiting '+prior.owedFor[i]:''))} : {}),
         ...(input.experience && !input.experienceChanged && prior.loose?.length ? {looseThreads:prior.loose.map(p=>p.title+' · '+excerpt(p.opening,120))} : {}),
         offstage,
     };
@@ -196,40 +217,55 @@ function technique(input) {
     const recent=(input.scene||[]).filter(m=>m.visible!==false && typeof m.text==='string' && (!input.viewFrom || m.id>=input.viewFrom)).slice(-3);
     if(input.playerIntent)recent.push({text:input.playerIntent});
     const direct=selectSpecialist(recent);
-    const focus=direct ? 'Local match: '+direct+(input.playerIntent?'. Already handled unless context calls for another skill.':'. Keep only if the next exchange still needs it.') :
-        'Use social for a live contest over standing, recognition, leverage or public embarrassment, psychology for a risky disclosure or test of trust. Leave empty for ordinary work or friendly talk.';
-    return '\nOne "specialist" for the next performance only. '+focus+' Other keys only on clear evidence: arc, mystery, politics, combat, tactics, romance.';
+    return '\nspecialist: "" by default. Only for an exchange that needs help now, never to keep the last mood going: social (contested standing or pressure), psychology (a feeling, shown or hidden), romance (attraction), politics (a bargain over power), mystery (finding something out), arc (an old promise or debt comes back), combat, tactics (a fight won by position or a trick).'+(direct ? ' The last line reads as '+direct+'.' : '');
 }
 
 export function planMessages(input = {}) {
-    const lookup = input.archiveAvailable && !input.recalled
-        ? '\nSome older Book, campaign or card material did not fit. Only if the scene depends on missing evidence you may instead reply with {"consult":"a short exact name or phrase to look up"}. You have one private lookup. An ordinary complete plan needs no lookup.'
-        : input.recalled ? '\nThe private lookup is complete. Treat matches as evidence with their original context. Respond with the final plan now. Leave gaps open.' : '';
+    const noted = input.cards?.some(c=>c.note) ? '\nA card with note was read before. note is your own record of it and people holds who is on it, so plan from both. What a note leaves out may still be on the card: do not contradict or replace it by guessing.' : '';
+    const lookup = noted + (input.archiveAvailable && !input.recalled
+        ? '\nSome older Book, lorebook or card material did not fit. Only if the scene depends on missing evidence you may instead reply with {"consult":"a short exact name or phrase to look up"}. You have one private lookup. An ordinary complete plan needs no lookup.'
+        : input.recalled ? '\nThe private lookup is complete. Treat matches as evidence with their original context. Respond with the final plan now. Leave gaps open.' : '');
     const advice=`
-Optional, only when needed. When a visible cast reply explicitly establishes a durable fact the campaign lacks, "amendment":{"kind":"create|update","uid":0,"title":"short topic","keys":["name"],"content":"complete enduring entry","evidence":"verbatim played excerpt","reason":"why permanent"}. Use existing campaign entry IDs only for updates. Never plans, passing moods or ordinary memories. For a material problem, "feedback": one actionable, spoiler-safe continuity correction grounded in visible messages.`;
+Optional, only when needed. When the latest reply clearly contradicts what was played before or the lorebook, "feedback":{"reply":"what the latest reply says","before":"what was true until then"}, each a spoiler-safe sentence of at most 25 words that is clear by itself. Never for a deliberate change, a lie or a matter in decisions.`+
+        (input.aware?.told?'\nknows in people is what that person has learned, was told or believes about the player, true or not. It may be a selection. A private matter of the player that is neither there nor shown to them in the scene is unknown to them: never let them act on it, hint at it or be led by it. A secret they do know shows in small ways before it is told.':'')+
+        (input.aware?.away?'\nat in people is where someone was last'+(input.aware.place?', place where the scene is':'')+'. They are still there and join only after a journey that fits the time, unless the scene shows them here. Word, a trace or someone passing can come sooner. Their own life can go on there.':'')+
+        (input.canon?'\nlorebook is the world as it stands. others are titles of more entries, people among them. Use who and what already exists before you invent someone or something new.':'')+
+        (input.decisions?.length?'\ndecisions are what the player settled. They hold. Never raise them again.':'')+
+        (input.corrected?.length?'\ncorrected is what the player changed in your reading, the newest last. It is right and replaces your view. Build wants, plans, owed and cue on it until play itself moves it on. Never bring back what they removed.':'')+
+        (input.turnedDown?.length?'\nturnedDown are moves the player saw and did not take as planned. another: same moment, same subject, done differently. Change the actor, the angle or the step and keep it as strong and as rough. not now: leave that move out of this cue. Neither refuses its subject or shows what they avoid, and guidance that asks for it still stands.':'')+
+        (input.unfollowed?.length?'\nunfollowed people hold no interest for the player. Give them no wants, plans, owed or cue, and bring them in only when the player does.':'')+
+        (input.lore?.length?'\nlore is SillyTavern’s own World Info for this moment. It is background like the cards. Where it differs from lorebook, lorebook wins.':'')+
+        (input.tracker?'\ntracker is the chat’s own status display: how things stood, never an event. The scene outranks it.':'')+
+        (input.guidance?'\nguidance is what the player told you to do. Carry it out through plans and cue as far as it is not done yet. It is a ready cause by itself, also for the people in the scene. It means what it says and stretches no term, refusal or agreement beyond that. A line marked scene holds for this scene, one marked standing until they take it back.':'')+
+        (input.rereading?'\nsameMoment: you read this reply before and nothing was played since. Correct your reading. Do not advance time, plans or journey.':'')+
+        (input.personaChanged?'\npersonaChanged: the player now plays someone else. Plan for this persona, who knows only what they witnessed or learned.':'')+
+        (input.tastes?.length?'\nenjoys is what the player told you they like. Where two plans or cues would do, take the one they would enjoy, and never announce it.':'');
     const opening = !input.previous && !input.playerIntent && !input.scene?.some(m=>m.user)
         ? '\nNo player line appears in this opening. Preserve exactly who acted, spoke and still owes an answer. Never fill in a player action, reply or offer. Put ongoing actions in movement. Only plan distinct future openings.'
         : '';
     const cutoff = input.playerIntent
         ? '\nStop the factual record at the end of the supplied scene. playerIntent is a pending line for choosing pace, approach and who responds. No response or outcome has happened yet. Keep scene, movement, participants and parallel.now as they were BEFORE that line. Leave possible consequences conditional in plans.'
         : '';
-    const next=input.afterReply?'\nThis reply is complete. A cue is a provisional motive for the next reply. A question awaiting an answer does not stop another actor from acting.':'';
+    const next=input.afterReply?'\nThis reply is complete. Any cue is provisional until the player acts.'+
+        (!justBrought(input) && input.experience && !input.watching && !input.rereading && !input.experienceChanged && input.previous?.journey?.unmet
+            ? '\nBefore leaving cue empty, check who is here now against earlier events. If someone has a stake, knowledge and a fresh chance to act on a neglected part of the experience, give the writer that opening alongside ordinary business. Never invent proof or interrupt a moment the guest wants to keep. A casual remark in character is not a direction to you.' : ''):'';
+    // Said only when it applies. As a standing rule it kept him silent long after something was over.
+    const wait=justBrought(input)?'\nGive the guest room to answer the last note. If it ended in this reply, cue and move stay empty this once. Nothing held back has happened yet.':'';
     const options=input.suggestThemes?
-        '\nAlso return "themeChoices" as three short strings, each a title and a one-sentence invitation in under 140 characters. Each is a different kind of ride for the whole story with this same cast and place, such as intrigue, slow-burn romance, dark psychological drama, power fantasy, survival or slice of life. Say what it would explore over many scenes. Never a next scene or a single event. Use only the public premise and visible events. No spoilers, fixed endings or presumed choices. These are proposals only. Never play one until chosen.':'';
+        '\nAlso return "themeChoices" as three short strings, each a title and a one-sentence invitation in under 140 characters. Each is a kind of ride for the whole story with this same cast and place. Make them clearly different in what the player would do, what is at stake and how it feels. Find each in these people, this place and what was played, also what a stock genre label would miss. Say what it would explore over many scenes. Never a next scene or a single event. Use only the public premise and visible events. No spoilers, fixed endings or presumed choices. These are proposals only. Never play one until chosen.':'';
     const passed=[...new Set([...take(input.previous?.retired,6),...agedPlans(input.previous)].map(p=>excerpt(p.title,110)))].slice(-6);
-    // Put the neglected part beside the decision, without turning it into a cast instruction.
-    const journey=input.previous?.journey;
-    const focus=input.experience && journey?.to && typeof journey.unmet==='string' && journey.unmet && !input.personaChanged &&
-        !input.experienceChanged && !input.rereading && input.previous.still>=2 &&
-        progressClock(journey.began,journey.ends,input.storyTime,journey.clock)<8
-        ? excerpt(journey.unmet.split(';')[0],100) : '';
-    const priority=focus ? '\nDirect now: use directNow to choose the cue. Have an overlooked actor pursue a concrete advantage that makes this part of the experience happen. Change what someone else can do. Do not wait for an unrelated appointment or for the player to lead. If blocked, already playing, refused or premature, leave it out.' : '';
-    const system=instructions({experience:!!input.experience,group:!!input.roster,rhythm:rhythm(input),stage:input.experienceChanged ? '' : stage(input.previous?.journey,input.storyTime),
+    const system=instructions({experience:!!input.experience,group:!!input.roster,stage:input.experienceChanged ? '' : stage(input.previous?.journey,input.storyTime),
         offers:!input.personaChanged && !!input.offers?.length,openOffer:!input.personaChanged && !!input.openOffer,
-        passed:!input.personaChanged && !input.experienceChanged && !!passed.length});
-    return evidencePacket(system+advice+lookup+opening+cutoff+technique(input)+next+options+priority, {
-        ...(input.experience?{experience:excerpt(input.experience,1200)}:{}),
-        ...(input.canon?.length?{campaignEntries:input.canon}:{}),
+        passed:!input.personaChanged && !input.experienceChanged && !!passed.length,people:!!input.people?.length,ensemble:!!input.roster && Object.keys(input.voices??{}).length>0});
+    return evidencePacket(system+advice+lookup+opening+cutoff+technique(input)+next+wait+options, {
+        ...(input.genre?{genre:excerpt(input.genre,GENRE_MAX)}:{}),
+        ...(input.experience?{experience:excerpt(input.experience,EXPERIENCE_MAX)}:{}),
+        ...(input.canon?{lorebook:input.canon}:{}),
+        ...(input.decisions?.length?{decisions:input.decisions}:{}),
+        ...(input.corrected?.length?{corrected:input.corrected}:{}),
+        ...(input.turnedDown?.length?{turnedDown:input.turnedDown}:{}),
+        ...(input.unfollowed?.length?{unfollowed:input.unfollowed.slice(-20)}:{}),
+        ...(input.tastes?.length?{enjoys:input.tastes}:{}),
         ...(input.roster?{priorCast:input.previous?.participants?.slice(0,16)}:{}),
         ...(input.recalled ? {lookup:input.recalled} : {}),
         persona: { name: excerpt(input.persona?.name, 120), description: excerpt(input.persona?.description, 1900) },
@@ -239,6 +275,8 @@ Optional, only when needed. When a visible cast reply explicitly establishes a d
         scene: numberedScene(planningExchange(input)),
         ...(input.viewFrom ? {viewpointStart:input.viewFrom,historyRule:'Prior history is private background unless the new persona has evidence.'}:{}),
         ...worldEvidence(input, true),
+        ...(input.people?.length ? {people:input.people} : {}),
+        ...(input.aware?.place ? {place:input.aware.place} : {}),
         previous: previousPlan(input),
         ...(!input.personaChanged && !input.experienceChanged && passed.length ? {passedPlans:passed} : {}),
         ...(input.earlierObservation && !input.personaChanged ? {
@@ -252,11 +290,10 @@ Optional, only when needed. When a visible cast reply explicitly establishes a d
         ...(input.storySoFar?.length && !input.book && !input.personaChanged ? {storySoFar:input.storySoFar,
             storyRule:'Your own notes on older messages that are no longer shown. Keep their consequences. The played scene outranks them.'} : {}),
         ...(input.rereading ? {sameMoment:true} : {}),
-        guidance: excerpt(input.guidance, 500),
+        guidance: excerpt(input.guidance, 2*GUIDE_MAX+40),
         speakers: take(input.speakers, 100).map(name => excerpt(name, 120)).filter(Boolean),
-        lastCue: input.personaChanged ? '' : excerpt(input.lastCue, 280),
-        ...(focus?{directNow:focus}:{}),
-        ...(input.playerIntent?{playerIntent:excerpt(input.playerIntent,1600)}:{}),
+        lastCue: input.personaChanged ? '' : excerpt(input.lastCue, 400),
+        ...(input.playerIntent?{playerIntent:excerpt(input.playerIntent,6000)}:{}),
     });
 }
 
@@ -273,9 +310,9 @@ export function consultation(text, book, cards,campaign) {
         if(n.floorEnd!=null && n.floorEnd < book.before) search('Book '+n.floorStart+'–'+n.floorEnd,n.text);
         if(matches.length>=3) break;
     }
-    for (const card of cards) search(card.name,card.name+' · '+card.description);
+    for (const card of cards) search(card.name,[card.name,card.description,card.personality,card.scenario].filter(Boolean).join(' · '));
     for(const entry of Object.values(campaign?.entries||{})){
-        if(!entry.disable)search('Campaign #'+entry.uid,[entry.comment,...(entry.key||[]),entry.content].join(' '));
+        if(!entry.disable)search('Lorebook · '+(entry.comment||'#'+entry.uid),[entry.comment,...(entry.key||[]),entry.content].join(' '));
         if(matches.length>=4)break;
     }
     return {query,matches};
@@ -284,43 +321,67 @@ export function consultation(text, book, cards,campaign) {
 export function chatMessages(input = {}) {
     const spoilers = input.spoilers === true;
     const messages = Array.isArray(input.messages) ? input.messages : [];
-    const conversation = messages.filter(message => spoilers || message?.private === false).slice(-6).map(message => ({
-        user: excerpt(message?.user, 700),
-        answer: excerpt(message?.answer, 850),
-        idea: excerpt(message?.idea, 370),
+    const unfollowed=input.unfollowed?.length ? {unfollowed:input.unfollowed.slice(-20)} : {};
+    const conversation = messages.filter(message => spoilers || message?.private === false).slice(-6).map((message, i, shown) => ({
+        user: excerpt(message?.user, 1500),
+        // The last answer is what the player answers now, so it is whole.
+        answer: excerpt(message?.answer, i===shown.length-1 ? 2600 : 850),
+        // Whole, or a request to change its middle could not be met: excerpt cuts exactly there.
+        idea: excerpt(message?.idea, EXPERIENCE_MAX),
+        ...(message?.entries?.length ? {entries:message.entries.map(e=>({title:e.title,text:e.text,keys:e.keys,...(e.done?{applied:true}:{})}))} : {}),
+        ...(message?.applied && !message.entries ? {applied:true} : {}),
     }));
     const packet = {
         spoilers,
-        ...(input.experience?{experience:excerpt(input.experience,1200)}:{}),
+        ...(input.experience?{experience:excerpt(input.experience,EXPERIENCE_MAX)}:{}),
         persona: { name: excerpt(input.persona?.name, 120) },
+        ...(input.genre?{genre:excerpt(input.genre,GENRE_MAX)}:{}),
+        ...(input.history?{history:input.history}:{}),
+        ...(input.world?.length?{world:input.world}:{}),
+        ...(input.growth?.length?{growth:input.growth}:{}),
+        ...(input.decisions?.length?{decisions:input.decisions}:{}),
+        ...(input.tastes?.length?{enjoys:input.tastes}:{}),
+        ...(input.notice?{notice:input.notice}:{}),
+        ...unfollowed,
         scene: visibleExchange(input.scene).filter(m=>spoilers || !input.viewFrom || m.id>=input.viewFrom),
         conversation,
-        request: excerpt(input.text, 1500),
+        request: excerpt(input.text, QUESTION_MAX),
     };
     if (spoilers) {
         Object.assign(packet, worldEvidence(input), {
-            ...(input.canon?.length?{campaignEntries:input.canon}:{}),
+            ...(input.canon?{lorebook:input.canon}:{}),
             persona: { ...packet.persona, description: excerpt(input.persona?.description, 1900) },
             previous: previousPlan(input),
-            guidance: excerpt(input.guidance, 500),
+            guidance: excerpt(input.guidance, 2*GUIDE_MAX+40),
+        });
+    } else {
+        // What the Scene tab shows the player anyway.
+        const seen=input.previous??{}, own=!input.personaChanged;
+        Object.assign(packet, {
+            ...(seen.guest ? {guest:seen.guest} : {}),
+            ...(own && seen.heading?.to ? {heading:seen.heading} : {}),
+            ...(own && !input.experienceChanged && seen.arc ? {arc:seen.arc} : {}),
+            ...(input.openGuidance ? {guidance:excerpt(input.openGuidance, 2*GUIDE_MAX+40)} : {}),
         });
     }
-    return evidencePacket(CHAT_SYSTEM, packet);
+    return evidencePacket(chatSystem(), packet);
 }
 
 function decode(text, kind) {
+    if (typeof text === 'string') text = text.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
     if (typeof text !== 'string' || text.length > 24000) throw new Error(`Director ${kind} returned an invalid response.`);
     const decoded = extractJson(text);
     if (decoded.error === 'unparseable JSON') {
         throw new Error(`Director ${kind} returned incomplete or malformed JSON. Raise its response limit or retry.`);
     }
-    if (!decoded.ok) throw new Error(`Director ${kind} did not return a JSON object. Check the model or retry.`);
+    if (!decoded.ok) throw new Error(`Director ${kind} did not return a JSON object. The model may have spent its response budget on thinking. Raise the budget in Settings, retry, or try another model.`);
     return decoded.value;
 }
 
 function field(object, key, limit, { optional = false } = {}) {
     const value = object?.[key];
-    if (value == null && optional) return '';
+    // A side field in a wrong form is an empty one. It never costs the whole answer.
+    if (typeof value !== 'string' && optional) return '';
     if (typeof value !== 'string' || (!optional && !value.trim())) {
         throw new Error(`Director returned an invalid "${key}". Retry or choose a model that follows the response format.`);
     }
@@ -354,7 +415,7 @@ const sameOffer=(a,b)=>{const {shared,ratio}=overlap(a,b);return shared>=3 && ra
 // offer about it keeps it. Rewording or renaming it does not. A retired subject
 // returns when the player raises it.
 const PLAN_LIFE=4;
-const COMMON=new Set(('about after again agrees also answer asks back because before behind being bids bigger both brings comes could deal does down each even ever every first from gets gives goes have help here hers hides holds into just keeps leaves less lets like long look looks made make makes more moves much must need needs never next offer offers once only open opens other over plan plans price quiet raises real rowan secret small some something stakes still story takes tells than that their them then there they things this through tries turn turns under until upon very waits want wants what when where which while will with without work would your').split(' '));
+const COMMON=new Set(('about after again agrees also answer asks back because before behind being bids bigger both brings comes could deal does down each even ever every first from gets gives goes have help here hers hides holds into just keeps leaves less lets like long look looks made make makes more moves much must need needs never next offer offers once only open opens other over plan plans price quiet raises real secret small some something stakes still story takes tells than that their them then there they things this through tries turn turns under until upon very waits want wants what when where which while will with without work would your').split(' '));
 const plain=word=>word.toLowerCase().replace(/['’]s$/,'').replace(/(?<=\p{L}{3})s$/u,'');
 function castNames({cards,persona,roster}) {
     const text=[persona?.name,...(roster??[]).map(m=>m.name),...(cards??[]).flatMap(c=>[c.name,c.description,c.personality])].join(' . ');
@@ -367,8 +428,10 @@ const mentions=(text,words)=>{
     const said=new Set((String(text??'').match(/[\p{L}'’]+/gu)??[]).map(plain));
     return words.some(w=>said.has(w));
 };
+/** Whether a cue belongs to this plan. */
+export const partOf=(cue,plan,cast)=>!!cue && (overlap(cue,plan.title+' '+(plan.opening??'')).shared>=3 || mentions(cue,subject(plan.title,castNames(cast))));
 const agedPlans=previous=>take(previous?.plans,3).filter(p=>p?.waited>=PLAN_LIFE);
-function agePlans(plans,options,{sceneEnded,uptake}) {
+function agePlans(plans,options,{sceneEnded,uptake,moved}) {
     const {previous,rereading,scene,playerIntent,experience}=options;
     const names=castNames(options), gone=take(previous?.retired,6);
     const same=(a,b)=>overlap(a.title,b.title).ratio>=.6 || sameOffer(a.opening,b.opening) || mentions(b.title,subject(a.title,names));
@@ -379,12 +442,18 @@ function agePlans(plans,options,{sceneEnded,uptake}) {
         const old=[...take(previous?.plans,3),...retired].filter(p=>p?.title && same(p,plan)).sort((a,b)=>(b.waited??0)-(a.waited??0))[0];
         const about=uptake && (overlap(uptake.cue,plan.title+' '+plan.opening).shared>=3 || mentions(uptake.cue,subject(plan.title,names)));
         if (!old || raised(plan) || (about && ['taken','watched'].includes(uptake.result))) {kept.push(plan);continue;}
+        // How long the player has left it alone. It says which plan makes room, and ends none by itself.
+        if (experience) plan.idle=(old.idle??0)+(rereading?0:1);
         const passed=about && ['declined','ignored'].includes(uptake.result);
         // Actors carry a chosen experience among themselves, so a player who minds their own
         // business is no reason to end it. A refusal is, and so is a step that never comes.
         const step=experience ? (about && uptake.result==='declined' ? 2 : sameOffer(old.opening,plan.opening) ? (passed ? 1 : .5) : 0) :
             uptake?.result==='watched' && !sceneEnded ? 0 : sceneEnded||passed ? 2 : 1;
-        const waited=(old.waited??0)+(rereading?0:step);
+        // A plan waits for its cause and for the last move to be over. It only grows old when
+        // another move was chosen over it, the player passed it by or the scene ended.
+        // One whose time is up does not come back by waiting.
+        const waits=!(moved || passed || sceneEnded) && (old.waited??0)<PLAN_LIFE;
+        const waited=(old.waited??0)+(rereading || waits?0:step);
         if (waited<=PLAN_LIFE) kept.push({...plan,waited});
         else if (!retired.some(p=>same(p,plan))) retired.push({title:plan.title,opening:plan.opening,waited:PLAN_LIFE});
     }
@@ -401,19 +470,19 @@ function agePlans(plans,options,{sceneEnded,uptake}) {
 // The player's persona never can. Unknown names stay out.
 const nameWords=value=>String(value??'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)??[];
 const isPlayer=(name,persona)=>{const own=nameWords(persona?.name);return nameWords(name).some(w=>own.includes(w));};
-function knownActor(name,{persona,cards,scene,viewFrom}) {
+function knownActor(name,{persona,cards,scene,viewFrom,aliases}) {
     const words=nameWords, own=words(persona?.name), actor=words(name).filter(w=>!['the','a','an'].includes(w));
     if (!actor.length || actor.some(w=>own.includes(w))) return false;
     const shown=(scene??[]).filter(m=>m?.visible!==false && !(m?.id<viewFrom)).flatMap(m=>[m.user?'':m.name,m.text]);
     const source=' '+words([...(cards??[]).flatMap(c=>[c.name,c.description,c.personality,c.scenario]),...shown].join(' ')).join(' ')+' ';
-    return source.includes(' '+actor.join(' ')+' ');
+    return source.includes(' '+actor.join(' ')+' ') || [...aliases??[]].some(([alias,n])=>n===name && source.includes(' '+words(alias).join(' ')+' '));
 }
 // The stage is set by the distance covered, never by the model's own enthusiasm.
 const STAGES=[
-    [2,'Establish what matters and let an actor make a first bid. Keep the destination ahead.'],
-    [4,'Develop a possibility opened by that bid or by the guest. Let the response matter.'],
-    [6,'Deepen what is underway. Show how an earlier choice changes what someone can do now.'],
-    [8,'Look for an earned turning point toward the chosen destination. Let an actor commit.'],
+    [2,'This is the beginning and nothing is earned yet. Show how far off the destination is.'],
+    [4,'Plan what stands in the way, by the measure of this experience. Earlier choices begin to count.'],
+    [6,'Plan the hardest part of the way, by the measure of this experience. What is won or lost here lasts.'],
+    [8,'The turn, if the guest’s own choices earned it. What came before is what makes it count.'],
     [10,'Pay off what was set up. Show the difference in action and give the result room.'],
 ];
 function stage(journey,storyTime) {
@@ -421,7 +490,7 @@ function stage(journey,storyTime) {
     const {way=0}=journey;
     const clock=progressClock(journey.began,journey.ends,storyTime,journey.clock);
     if (clock===10) return '\n- The stated deadline has arrived or passed. Follow the guest onward. Honor what actually happened, leave missed outcomes open and let settled threads rest.';
-    if (clock>=8 && journey.unmet) return '\n- The deadline is close. Prioritize the central change for each affected actor. Give them a voluntary act they would not have chosen at the start, if earned. Leave missed parts unclaimed.';
+    if (clock>=8 && journey.unmet) return '\n- The deadline is close. Go for what this experience is about, with what play has already set up. Leave missed parts unclaimed.';
     if (clock>=7 && way<clock-1) return '\n- The stated end is near. Pay off an earned setup now through a concrete act. Show the consequence of any obstacle still in the way. Never assume success.';
     const pace=clock>=0 && way<clock-1 ? ' Time has advanced. Favor a consequence already due.' : '';
     return '\n- Present stage, '+way+' of 10. '+STAGES.find(([top])=>way<=top)[1]+pace;
@@ -443,10 +512,10 @@ function progressClock(began,ends,now,last=0) {
 }
 function longView(value,{previous,experienceChanged,rereading,storyTime}) {
     const old=experienceChanged ? undefined : previous?.journey;
-    const text=(key,limit)=>typeof value.journey?.[key]==='string' ? excerpt(value.journey[key].replace(/\s+/g,' '),limit) : '';
+    const text=(key,limit)=>typeof value.journey?.[key]==='string' ? clip(value.journey[key].replace(/\s+/g,' '),limit) : '';
     const now=text('now',260) || old?.now, start=old?.start || text('start',260);
-    const to=old?.to || text('to',300), began=old?.began || storyTime || '';
-    const unmet=typeof value.journey?.unmet==='string' ? text('unmet',200) : old?.unmet || '';
+    const to=old?.to || text('to',400), began=old?.began || storyTime || '';
+    const unmet=typeof value.journey?.unmet==='string' ? text('unmet',450) : old?.unmet || '';
     const startTime=storyMinutes(began);
     const ends=storyMinutes(old?.ends,startTime)>startTime ? old.ends : text('ends',40).replace(/^([01]\d|2[0-3])([0-5]\d)$/, '$1:$2');
     const clock=progressClock(began,ends,storyTime,old?.clock);
@@ -461,7 +530,7 @@ function longView(value,{previous,experienceChanged,rereading,storyTime}) {
 // Causes still waiting for their effect, each with the number of reviews it has waited.
 function readOwed(value,{previous,rereading}) {
     if (!Array.isArray(value.owed)) return previous?.owed?.length ? {owed:previous.owed,owedFor:previous.owedFor??previous.owed.map(()=>0)} : {};
-    const owed=value.owed.filter(x=>typeof x==='string' && x.trim()).slice(0,5).map(x=>excerpt(x.replace(/\s*· ripe, waiting \d+\s*$/,'').replace(/\s+/g,' '),150));
+    const owed=value.owed.filter(x=>typeof x==='string' && x.trim()).slice(0,5).map(x=>clip(x.replace(/\s*· (?:ripe|old), waiting \d+\s*$/,'').replace(/\s+/g,' '),200));
     const owedFor=owed.map(note=>{
         const i=(previous?.owed??[]).findIndex(old=>old===note || sameOffer(old,note));
         return i<0 ? 0 : (previous.owedFor?.[i]??0)+(rereading?0:1);
@@ -471,8 +540,8 @@ function readOwed(value,{previous,rereading}) {
 // The hidden matter behind the story. A model that rewrites it every review would
 // spoil its own clues, so small rewordings keep the first version.
 function readSpine(value,{previous}) {
-    const old=previous?.spine, text=(x,limit)=>typeof x==='string' && !/[<>{}]/.test(x) ? excerpt(x.replace(/\s+/g,' '),limit) : '';
-    const truth=text(value.spine?.truth,400);
+    const old=previous?.spine, text=(x,limit)=>typeof x==='string' && !/[<>{}]/.test(x) ? clip(x.replace(/\s+/g,' '),limit) : '';
+    const truth=text(value.spine?.truth,500);
     if (!truth) return old ? {spine:old} : {};
     const proof=(Array.isArray(value.spine.proof)?value.spine.proof:[]).map(x=>text(x,150)).filter(Boolean).slice(0,3);
     if (old && overlap(old.truth,truth).ratio>=.25) return {spine:{...old,...(proof.length?{proof}:{})}};
@@ -481,65 +550,124 @@ function readSpine(value,{previous}) {
 // The likeliest road, and the player's own words that show it. Words they never said are dropped.
 function readHeading(value,{previous,scene,playerIntent,viewFrom}) {
     if (value.heading===undefined) return previous?.heading ? {heading:previous.heading} : {};
-    const to=typeof value.heading?.to==='string' ? excerpt(value.heading.to.replace(/\s+/g,' '),170) : '';
+    const to=typeof value.heading?.to==='string' ? clip(value.heading.to.replace(/\s+/g,' '),170) : '';
     if (!to || /[<>{}]/.test(to)) return {};
     const said=normalizeCue([...(scene??[]).filter(m=>m?.user && m.visible!==false && !(m.id<viewFrom)).map(m=>m.text),playerIntent].filter(Boolean).join(' . '));
-    const sign=typeof value.heading.sign==='string' ? excerpt(value.heading.sign.replace(/^["“”'\s]+|["“”'\s]+$/g,''),110) : '';
+    const sign=typeof value.heading.sign==='string' ? clip(value.heading.sign.replace(/^["“”'\s]+|["“”'\s]+$/g,''),110) : '';
     const heard=sign.length>2 && said.includes(normalizeCue(sign)), old=previous?.heading;
     // The words that showed a road stay with it after they have scrolled away.
     return {heading:{to,...(heard ? {sign} : old?.sign && overlap(old.to,to).ratio>=.5 ? {sign:old.sign} : {})}};
 }
 // Require the same explanation for every cue, including Watch.
 function readMove(value) {
-    const text=key=>typeof value.move?.[key]==='string' ? excerpt(value.move[key].replace(/\s+/g,' '),220) : '';
-    const kind=MOVES.find(k=>new RegExp('^'+k+'\\b','i').test(text('kind'))) ?? '';
+    const text=key=>typeof value.move?.[key]==='string' ? clip(value.move[key].replace(/\s+/g,' '),220) : '';
+    // Kinds of older versions still stand in recentMoves. A complete move is not lost over its label.
+    const named=text('kind').replace(/^(?:plot|shift|clash)\b/i,'event');
+    const kind=MOVES.find(k=>new RegExp('^'+k+'\\b','i').test(named)) ?? '';
     return {kind,because:text('because'),changes:text('changes')};
 }
 // What each person is after, revised as play answers it. Anyone the Director
 // leaves out keeps the want they had.
 function readWants(value,options) {
-    if (options.roster) return {};
+    // In a group the motive of a one-person card is in participants.
+    if (options.roster && !Object.keys(options.voices??{}).length) return {};
     const fresh=Object.entries(value && typeof value==='object' && !Array.isArray(value) ? value : {})
         .filter(([name,want])=>typeof want==='string' && want.trim() && name.length<=60 && !/[<>{}\[\]`]/.test(name+want) && knownActor(name,options))
-        .slice(0,5).map(([name,want])=>[name.trim(),excerpt(want.replace(/\s+/g,' '),130)]);
-    const kept=Object.entries(options.previous?.wants??{}).filter(([name])=>!fresh.some(([n])=>n===name) &&
-        !isPlayer(name,options.persona));
-    return Object.fromEntries([...fresh,...kept].slice(0,6));
+        .slice(0,5).map(([name,want])=>[name.trim(),clip(want.replace(/\s+/g,' '),130)]);
+    const kept=Object.entries(options.previous?.wants??{}).filter(([name])=>!isPlayer(name,options.persona));
+    return Object.fromEntries(oneMotive([...fresh,...kept],options).slice(0,6));
 }
-function playableCue(value, options, move) {
+// What the last delivered move set going and is not over. A model that writes "none" or "over"
+// says that nothing is. A direction the cast never showed set nothing going, and a wish of the
+// player for this scene does not wait.
+const NOTHING=/^(?:(?:it|that|this|all|now)(?:['’]s| is| has)?\s+)?(?:already\s+)?(?:no|none|nope|nothing|nil|null|false|n\/a|empty|over|done|finished|ended|resolved|settled|closed|complete|no longer)(?:\s+(?:is|still|playing|now|left|open|pending|going|on|yet|currently))*\s*(?:$|[.,;:!(–—-])/i;
+function stillPlaying(value,{lastCue,guidance},uptake) {
+    const text=typeof value.playing==='string' ? value.playing.trim() : '';
+    if (!lastCue || uptake?.result==='unplayed' || /^scene ·/m.test(guidance??'')) return '';
+    return /[\p{L}\p{N}]/u.test(text) && !NOTHING.test(text) ? clip(text,120) : '';
+}
+// What was over by the end of the reply just read. The guest answers how it ended before anything
+// else comes. Their own next line, a wish for this scene or silent Watch is answer enough.
+function justBrought({previous,delivery,rereading,playerIntent,watching,guidance,personaChanged,experienceChanged,lastCue}) {
+    if (!lastCue || playerIntent || watching || personaChanged || experienceChanged || /^scene ·/m.test(guidance??'')) return '';
+    return clip(previous?.playing || (rereading ? previous?.ended : delivery?.sent && delivery.cue) || '',120);
+}
+// The words an event rests on have to stand in what the Director was given. His plans, the last
+// cues and the experience are what he intends, so they prove nothing.
+function strings(value) {
+    return typeof value==='string' ? [value] : value && typeof value==='object' ? Object.values(value).flatMap(strings) : [];
+}
+function evidenceFor(value,options) {
+    const said=typeof value.evidence==='string' ? clip(value.evidence.replace(/\s+/g,' ').replace(/^["“”'\s]+|["“”'\s]+$/g,''),220) : '';
+    const words=normalizeCue(said);
+    if (words.length<8) return '';
+    const p=JSON.parse(planMessages(options)[1].content);
+    // An old plan or a search term can suggest what to check. Neither proves it.
+    const given=[p.scene?.map(m=>Object.values(m.passages??{}).join(' ')),p.book,p.lorebook?.entries?.map(e=>e.text),
+        p.cards?.flatMap(c=>[c.description,c.personality,c.scenario,c.note]),p.people,p.guidance,p.genre,p.persona,p.decisions,p.corrected,p.lore,p.tracker,
+        p.lookup?.matches?.map(m=>m.text),p.earlierObservation,p.playerIntent].flatMap(strings);
+    // Word overlap can lose "not", change a price or swap the people involved.
+    const stands=quote=>given.some(text=>containsQuote(text,quote));
+    if (stands(said)) return said;
+    // Two quotes from different places may stand side by side. Each of them has to be real.
+    const parts=said.split(/\s*(?:[;|/…]|\.{3}|(?<=[.!?。！？])\s|["”]\s*(?:,|and|\+)?\s*["“])\s*/).filter(p=>normalizeCue(p));
+    return parts.length===2 && parts.every(stands) ? said : '';
+}
+function containsQuote(text,quote) {
+    const words=normalizeCue(quote);
+    return !!words && (' '+normalizeCue(text)+' ').includes(' '+words+' ');
+}
+function playableCue(value, options, move, playing='') {
     const { speakers, lastCue, unified, roster, offers } = options;
     const cue = typeof value.cue === 'string' ? value.cue.trim() : '';
     const speaker = typeof value.speaker === 'string' ? value.speaker.trim() : '';
     const withhold = withheld => ({ cue: '', speaker: '', withheld });
     if (!cue) return { cue: '', speaker: '' };
     if (!(move.kind && move.because && move.changes)) return withhold('Missing move, cause or consequence');
-    // Two moves running are enough. The third would leave the cast no room to live with them.
-    if (!options.personaChanged && !options.experienceChanged && !options.rereading && (options.previous?.run??0)>=2 && !['reveal','payoff'].includes(move.kind))
-        return withhold('Room for the cast to play it out');
     if (!speaker || speaker.length > 120) return withhold('No actor named');
-    if (cue.length > 280) return withhold('Direction too long');
+    if (cue.length > 400) return withhold('Direction too long');
     if (/[{}<>\r\n\p{Cc}\p{Zl}\p{Zp}]/u.test(cue) || cue.includes('```') || /^\s*(?:system|assistant|user|director|private|spoiler)\s*:/i.test(cue)) {
         return withhold('Unsafe wording');
     }
     let target=speaker;
-    if (Array.isArray(speakers) && !speakers.includes(speaker)) {
+    // Someone who shares a card is played by that card.
+    const card=options.voices?.[speaker];
+    if (card && !speakers?.includes(speaker) && speakers?.includes(card)) target=card;
+    else if (Array.isArray(speakers) && !speakers.includes(speaker)) {
         const actors=roster?.filter(m=>m.name===speaker&&m.role==='character');
         const refused=withhold('Unknown actor');
         if(speakers.length!==1||/[{}<>\r\n]/.test(speaker))return refused;
         // A single ensemble card can be addressed by one of its printed names.
         const ensemble=!roster && speakers[0].split(/\s+(?:&|and)\s+/i).includes(speaker);
         const member=unified && actors?.length===1 && actors[0].presence!=='away';
-        const walkOn=(!roster || unified) && !roster?.some(m=>m.name===speaker) && knownActor(speaker,options);
+        // Whoever brings something may be new to every card, whatever the move is called. The direction itself has to name them.
+        const named=nameWords(speaker).join(' ');
+        const newcomer=!!named && (' '+nameWords(cue).join(' ')+' ').includes(' '+named+' ') && !isPlayer(speaker,options.persona);
+        const walkOn=(!roster || unified) && !roster?.some(m=>m.name===speaker) && (newcomer || knownActor(speaker,options));
         if(!ensemble && !member && !walkOn)return refused;
         target=speakers[0];
     }
-    if (offers?.some(o=>['declined','ignored'].includes(o.uptake) && sameOffer(o.cue,cue))) return withhold('The player already passed on this');
+    // One at a time. What the last delivered move set going comes first, and then the guest's answer to it.
+    if (playing) return {cue:'',speaker:''};
+    if (!evidenceFor(value,options)) return withhold('Nothing in the story shows that this could happen');
+    // An invitation they turned down stays away. A threat or a debt does not end because they look away.
+    if (move.kind==='opportunity' && offers?.some(o=>o.uptake==='declined' && sameOffer(o.cue,cue))) return withhold('The player already passed on this');
     if (typeof lastCue === 'string' && normalizeCue(lastCue) === normalizeCue(cue)) return withhold('Repeats the last cue');
     return {cue,speaker:target,...(target===speaker?{}:{actor:speaker})};
 }
 
 export function parsePlan(text, options = {}) {
     const value = decode(text, 'plan');
+    // A nickname can address the actor. Keep the actual words of the cue and
+    // its evidence verbatim. Only routing and the stored motive need one name.
+    if (options.aliases?.size) {
+        const actor=n=>typeof n==='string' ? options.aliases.get(n.trim().toLowerCase())??n : n;
+        value.speaker=actor(value.speaker);
+        if (value.watch?.speaker) value.watch.speaker=actor(value.watch.speaker);
+        if (Array.isArray(value.nextSpeakers)) value.nextSpeakers=value.nextSpeakers.map(actor);
+        for (const p of Array.isArray(value.participants)?value.participants:[]) if (p?.name) p.name=actor(p.name);
+        if (value.wants && typeof value.wants==='object') value.wants=Object.fromEntries(Object.entries(value.wants).map(([n,w])=>[actor(n),w]));
+    }
     // Some models wrap passage keys in named groups. Discard labels and verify each key below.
     for (const key of ['cast','world']) {
         if (Array.isArray(value[key])) value[key]=value[key].flatMap(item=>
@@ -550,7 +678,8 @@ export function parsePlan(text, options = {}) {
     // The answer judged in this review already counts for the next cue.
     if (uptake) options = {...options,offers:[...(options.offers??[]),{cue:uptake.cue,uptake:uptake.result}]};
     const readNotes = key => list(value, key, 5, note => field({ [key]: note }, key, 270));
-    const move=readMove(!value.cue && value.watch?.move ? value.watch : value);
+    const move=readMove(!value.cue && value.watch?.move ? value.watch : value), playing=stillPlaying(value,options,uptake);
+    const ended=playing || uptake?.result==='unplayed' ? '' : justBrought(options);
     const state = {
         reviewAfter: value.reviewAfter===3 ? 3 : 2,
         theme: field(value, 'theme', 100),
@@ -559,13 +688,15 @@ export function parsePlan(text, options = {}) {
         cast: readNotes('cast'),
         world: readNotes('world'),
         plans: list(value, 'plans', 3, plan => ({
-            title: field(plan, 'title', 110),
-            opening: excerpt(field(plan, 'opening', 1500),280),
-            release: excerpt(field(plan, 'release', 1500, {optional:true}),280),
-            basis: excerpt(field(plan, 'basis', 1500, {optional:true}),260),
+            title: field(plan, 'title', 200),
+            opening: clip(field(plan, 'opening', 1500),280),
+            release: clip(field(plan, 'release', 1500, {optional:true}),280),
+            basis: clip(field(plan, 'basis', 1500, {optional:true}),260),
         })),
         offstage: readNotes('offstage'),
-        ...playableCue(value, options, move),
+        ...playableCue(value, options, move, playing || ended),
+        ...(playing ? {playing} : {}),
+        ...(ended ? {ended} : {}),
         reason: field(value, 'reason', 400, { optional: true }),
         sceneEnded: value.sceneEnded === true,
     };
@@ -583,24 +714,28 @@ export function parsePlan(text, options = {}) {
     // Shown to the player. A next step belongs in the cue.
     const arc=typeof value.arc==='string' ? field({arc:value.arc.replace(/[\s.;,(–—-]*\bnext(?: step| up)?\s*[:=→–—-][\s\S]*$/i,'')},'arc',210,{optional:true}) : '';
     if(options.experience && (arc || (!options.experienceChanged && options.previous?.arc)))state.arc=arc || options.previous.arc;
-    Object.assign(state,agePlans(state.plans,options.experienceChanged?{}:options,{sceneEnded:state.sceneEnded,uptake}));
+    Object.assign(state,agePlans(state.plans,options.experienceChanged?{}:options,{sceneEnded:state.sceneEnded,uptake,moved:!!(state.cue || value.watch?.cue)}));
     if(uptake)state.uptake=uptake;
     if(typeof value.specialist==='string' && Object.hasOwn(specialists,value.specialist))state.specialist=value.specialist;
-    if(typeof value.feedback==='string' && value.feedback.trim())state.feedback=excerpt(value.feedback,440);
-    if (typeof value.movement==='string' && value.movement.trim()) state.movement=excerpt(value.movement,360);
+    // Both sides stand apart, so the one that lost never reads like the one that won.
+    const said=value.feedback && typeof value.feedback==='object' ? {reply:clip(value.feedback.reply,240),before:clip(value.feedback.before,240)} : null;
+    if(said?.reply && said.before)state.feedback=said;
+    else if(typeof value.feedback==='string' && value.feedback.trim())state.feedback=clip(value.feedback,440);
+    if (typeof value.movement==='string' && value.movement.trim()) state.movement=clip(value.movement,360);
     if (['change','repeat','asked','quiet'].includes(value.background)) state.background=value.background;
     if (['listen','initiative','respond'].includes(value.approach)) state.approach=value.approach;
     if(value.parallel?.thread && typeof value.parallel.thread==='string'){
-        state.parallel={thread:excerpt(value.parallel.thread,140),now:excerpt(value.parallel.now,300),
-            unseen:options.rereading?options.previous?.parallel?.unseen||'':excerpt(value.parallel.unseen,320),
-            next:excerpt(value.parallel.next,260)};
+        state.parallel={thread:clip(value.parallel.thread,140),now:clip(value.parallel.now,300),
+            unseen:options.rereading?options.previous?.parallel?.unseen||'':clip(value.parallel.unseen,320),
+            next:clip(value.parallel.next,260)};
     }
     if (value.pace!==undefined) {
         const offered=state.cue;
         const named=String(value.channel??'').trim().toLowerCase();
         const channel=['sight','sound','message','effect'].includes(named) ? named : '';
         // An actor's own move needs no channel. Read a shared label without one as that move.
-        const pace=value.pace==='shared' && !channel && state.approach==='initiative' ? 'space' : value.pace;
+        // A move with its pacing left out is still a move.
+        const pace=!value.pace || (value.pace==='shared' && !channel && state.approach==='initiative') ? 'space' : value.pace;
         if (pace==='watch' && state.cue) state.watch={cue:state.cue,speaker:state.speaker,...(state.actor?{actor:state.actor}:{})};
         // Recover a misplaced or omitted approach only for a validated local cue.
         if (state.cue && !value.channel && !value.approach && ['initiative','space'].includes(pace)) state.approach='initiative';
@@ -614,14 +749,12 @@ export function parsePlan(text, options = {}) {
         }
         if(offered && !state.cue && !state.watch)state.withheld='Unclear pacing';
     } else if (!state.cue && value.watch?.cue) {
-        const reserve=playableCue(value.watch,options,move);
+        const reserve=playableCue({evidence:value.evidence,...value.watch},options,move,playing || ended);
         if(reserve.cue)state.watch=reserve;
     }
     // Count what the story got, and what kind, once pacing has had its say.
     const kept=state.cue||state.watch?.cue, prior=options.personaChanged||options.experienceChanged?undefined:options.previous;
-    if (kept) state.move=move;
-    state.run=options.rereading ? prior?.run??0 : kept ? (prior?.run??0)+1 : 0;
-    state.still=options.rereading ? prior?.still??1 : kept ? 0 : (prior?.still??0)+1;
+    if (kept) state.move={...move,evidence:evidenceFor(value,options)};
     const moves=[...(prior?.moves??[]),...(kept && !options.rereading ? [move.kind+' · '+excerpt(kept,90)] : [])].slice(-5);
     if (moves.length) state.moves=moves;
     if (Array.isArray(options.scene)) {
@@ -668,12 +801,17 @@ export function verifyPassages(state,visible,original=visible) {
 
 export function parseChat(text) {
     const value = decode(text, 'chat');
-    const idea = field(value, 'idea', 450, { optional: true });
-    const change = ['adopt', 'defer', 'scene', 'correct'].includes(value.action) && !!idea;
-    const action = value.action === 'withdraw' || change ? value.action : 'discuss';
+    const idea = field(value, 'idea', value?.action==='experience' ? EXPERIENCE_MAX : value?.action==='genre' ? GENRE_MAX : GUIDE_MAX, { optional: true });
+    const change = ['adopt', 'scene', 'correct', 'experience', 'genre'].includes(value.action) && !!idea;
+    const line = (x, max) => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+    const entries = value.action === 'entry' && Array.isArray(value.entries) ? value.entries.slice(0, 4).map(e => ({title: line(e?.title, 120), text: line(e?.text, 900),
+        keys: (Array.isArray(e?.keys) ? e.keys : []).map(k => line(k, 60)).filter(Boolean).slice(0, 6), always: e?.always === true})).filter(e => e.title && e.text) : [];
+    const action = value.action === 'withdraw' || value.action === 'essentials' || entries.length || change ? value.action : 'discuss';
     return {
-        answer: field(value, 'answer', 2000),
-        idea: action === 'withdraw' ? '' : idea,
+        answer: field(value, 'answer', 2600),
+        idea: ['withdraw', 'essentials', 'entry'].includes(action) ? '' : idea,
         action,
+        ...(entries.length ? {entries} : {}),
+        taste: field(value, 'taste', 160, { optional: true }),
     };
 }

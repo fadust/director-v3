@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {planMessages,parsePlan} from '../agent.js';
+import {planMessages} from '../agent.js';
+import {parsePlan} from './grounded.mjs';
 import {position,record,remember,pacingPrompt,turnBoundary,evidence} from '../story.js';
 const state={theme:'Trust',question:'Whose order?',scene:'Bakery',cast:[],world:[],plans:[],offstage:[],approach:'initiative',pace:'space',speaker:'Mara',cue:'Mara offers Theo the till to test his accuracy'};
 const packet=input=>JSON.parse(planMessages(input)[1].content);
@@ -51,14 +52,14 @@ test('a marked Book warning never becomes a played event or displaces a real rep
  assert.deepEqual(scene.map(x=>x.id),[0,2]);
  assert.equal(scene[0].text,'I shut the till.');
 });
-test('chosen experience does not leak to the speaker or replace quiet and Watch instructions',()=>{
+test('chosen experience does not leak to the speaker or replace the Watch instruction',()=>{
  const c={chatMetadata:{},characters:[{name:'Mara',avatar:'x'}],characterId:0,name1:'Guest',chatId:'Shop',chat:[{name:'Mara',mes:'One loaf left.'}]};
  const data=record(c);data.enabled=true;data.experience={id:'test',theme:'A private surprise'};
  const p=position(c);
  remember(data,p,{id:'test',basis:p.basis,state,afterReply:true});
  c.chat.push({is_user:true,name:'Guest',mes:'I step aside.'});
- const msg=pacingPrompt(c,position(c),data,data.frames[0])+turnBoundary(c,'normal',false);
- assert.doesNotMatch(msg,/private surprise/i);assert.match(msg,/recap/);
- assert.match(turnBoundary(c,'normal',true),/silent response/);
- assert.match(turnBoundary(c,'watch',false),/Only non-player/);
+ const msg=pacingPrompt(c,position(c),data,data.frames[0])+turnBoundary(c,'normal');
+ assert.doesNotMatch(msg,/private surprise/i);
+ assert.equal(turnBoundary(c,'normal'),'');
+ assert.match(turnBoundary(c,'watch'),/Guest does, says and decides nothing/);
 });
