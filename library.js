@@ -244,8 +244,11 @@ export function libraries(ctx,here,report) {
                                 expected='Current facts for '+name+' take precedence · '+edits.join(' · ');
                                 entry.content+='\n'+expected;
                             }
-                            person.fallback=facts.length ? '[Current facts for '+name+' · '+facts.join(' · ')+']' : '';
+                            person.fallback=[facts.length ? '[Current facts for '+name+' · '+facts.join(' · ')+']' : '',person.guess].filter(Boolean).join('\n');
                         }
+                        // Brackets identify the removable backup. If it only
+                        // contains a suggestion, cleanup must not remove both.
+                        if (person.guess) entry.content+='\n'+person.guess.slice(1,-1);
                         // A cue may call an actor even if the latest user line didn't say their name.
                         if ((entry.key.length || entry.constant) && !entry.cooldown && !entry.delay && !entry.sticky && !entry.keysecondary?.length && !entry.group &&
                             !(entry.useProbability && entry.probability<100)) {

@@ -37,7 +37,7 @@ test('the Book’s own notes bring in who never spoke twice, and fill what is em
         assert.equal(s.who('Ewan').profile.core.value,'secretly kind');assert.equal(s.who('Ewan').profile.core.by,'you');
     }finally{delete globalThis.STBaiBaiBook;}
 });
-test('profiles are read from the Book’s memory and only the newest reply',async()=>{
+test('profiles read Book memory and recent unread exchanges, then only the latest exchange',async()=>{
     const asked=[],history='Bas the smith mended the pump. He is old and laughs a lot.\nAgnes hired a carter.\nBas lent the inn his cart without asking for money.\nAgnes trusts nobody with the cash box.\nAgnes let Marlow count the cash box alone.';
     let give=()=>[];
     const s=await start({speak:n=>'Agnes wipes the bar, turn '+n+'.',update:q=>{asked.push(q);return {people:give(q)};}});
@@ -49,7 +49,8 @@ test('profiles are read from the Book’s memory and only the newest reply',asyn
             {name:'Agnes Holt',proof:'Agnes let Marlow count the cash box alone',earlier:'Agnes trusts nobody with the cash box',fields:{change:'trusts Marlow with money'}}];
         asked.length=0;await s.h.action('fillProfiles');await s.h.action('fillProfiles');
         assert.equal(asked.length,2,'asking by hand works without a new reply');
-        const q=asked[0];assert.equal(q.memory,history);assert.ok(q.messages.length<=2);assert.match(q.messages.at(-1).text,/Agnes wipes/);
+        const q=asked[0];assert.equal(q.memory,history);assert.ok(q.messages.length<=6);assert.match(q.messages.at(-1).text,/Agnes wipes/);
+        assert.equal(asked[1].messages.length,2,'a repeat refresh keeps only the latest pair');
         assert.deepEqual(q.known.Bas,{role:'Smith'});assert.equal(q.known['Agnes Holt'].age,'41');assert.equal(q.known.Guest,undefined);
         const bas=s.who('Bas').profile;assert.equal(bas.core,undefined,'a summary tells nobody’s nature');assert.equal(bas.look.value,'old');assert.equal(bas.look.memory,true);assert.equal(bas.voice,undefined);
         assert.equal(s.who('Hugo'),undefined);assert.equal(s.who('Agnes Holt').profile.change.value,'trusts Marlow with money');

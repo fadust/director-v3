@@ -753,12 +753,12 @@ async function fillProfiles(force=false) {
         }
         // Asked by hand, the people of the story follow right after the cards.
         if (cards.length ? force && updateDue(c,pos,d,true) : true) {
-            const described=library.entries(pos,d), memory=storyMemory(c);
-            const text=await ask(updateRequest(c,pos,d,described,memory,force));
+            const described=library.entries(pos,d), memory=storyMemory(c), job={};
+            const text=await ask(updateRequest(c,pos,d,described,memory,force,job));
             if (!valid()) return;
             // The chat may have moved on. Quotes are checked against what stands now.
             const live=context();
-            const count=applyUpdate(live,here(live),d,text,described,memory);
+            const count=applyUpdate(live,here(live),d,text,described,memory,job);
             note('Profiles · '+count+' updates');
             if (force) castNews=count?count+(count===1?' detail':' details')+' filled in or updated.':'Read. Nothing new was found.';
         }

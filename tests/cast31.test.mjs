@@ -388,9 +388,9 @@ test('growth outranks the core the card gave',async()=>{
 test('a written tie is marked for the Director and holds for both people',async()=>{
     const {h,log,say}=await two();
     await h.on();await say('Hello.');
-    await h.action('amend',{name:'Mira',field:'ties',value:"Tomas's older sister, raised him. Secretly in love with [Guest] {{user}}"});
+    await h.action('amend',{name:'Mira',field:'ties',value:"Tomas's older sister, raised him. Secretly in love with [the traveller] {{user}}"});
     await say('I sit down.');await say('I listen.');
-    assert.match(baseline(h),/Ties hold for both people.*Mira · trans woman, she\/her, age 23 · ties: Tomas's older sister, raised him\. Secretly in love with Guest user · look/s);
+    assert.match(baseline(h),/Ties hold for both people.*Mira · trans woman, she\/her, age 23 · ties: Tomas's older sister, raised him\. Secretly in love with the traveller Guest · look/s);
     const notes=JSON.parse(log.review.at(-1)[1].content).people;
     assert.match(notes.find(n=>/^Mira/.test(n)),/ties set by the player: Tomas's older sister, raised him/);
     assert.match(notes.find(n=>/^Tomas/.test(n)),/ · ties: CARDTIE/);

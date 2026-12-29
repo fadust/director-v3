@@ -224,6 +224,7 @@ function actorCard(p,v,reveal,editing,open) {
         '<p class="dv3-muted">The Director never decides what you do or want. How it reads your play is on Scene.</p>')+'</article>';
     if (editing===p.name) return '<article class="dv3-actor" data-actor="'+h(p.name)+'"><div class="dv3-actor-head dv3-stuck"><h3>'+h(p.name)+'</h3><small class="dv3-muted">Saved as you go</small><button data-person="remove">Remove</button><button class="dv3-primary" data-actor-done>Done</button></div><div class="dv3-fields">'+
         Object.entries(LABELS).map(([f,label])=>{
+            if (p.profile?.[f]?.by==='guess') label+=' · Guess';
             if (!LONG.includes(f)) return '<label>'+label+'<input list="dv3-list-'+f+'" data-actor-field="'+f+'" maxlength="'+OWN[f]+'" value="'+h(get(f))+'"></label>';
             const groups=Object.entries(additions(f,p.others)??{});
             return '<div class="dv3-pick"><label>'+label+'<textarea rows="'+Math.max(2,Math.min(8,Math.ceil(get(f).length/38)))+'" '+(f==='ties'?'placeholder="Agnes’s younger sister. Tomas’s bodyguard." ':'')+'data-actor-field="'+f+'" maxlength="'+OWN[f]+'">'+h(get(f))+'</textarea></label>'+
@@ -240,14 +241,16 @@ function actorCard(p,v,reveal,editing,open) {
         const e=p.profile?.[f];
         if (!e?.value) return '';
         return '<p><strong>'+(LABELS[f]??'Lately')+'</strong> · '+h(e.value)+(['you','image','book'].includes(e.by)?' <small class="dv3-muted">· '+(e.by==='you'?'yours':e.by==='image'?'from BaiBai Image':'from BaiBai Book')+'</small>':'')+
+            (e.by==='guess'?'<small class="dv3-muted"> · Guess</small> <button data-actor-keep="'+h(f)+'" data-value="'+h(e.value)+'">Keep</button>':'')+
             (e.by==='story'?'<br><small class="dv3-muted">'+(e.memory?'BaiBai Book’s memory':'Message '+h(e.message))+' · “'+h(e.proof)+'” <button data-actor-undo="'+h(e.id)+'">Undo</button></small>':'')+'</p>';
     };
-    const identity=[p.group==='story'?get('role'):'',get('gender')||'Gender not stated',get('pronouns'),get('age'),get('species')||'Human'].filter(Boolean).map(h).join(' · ');
+    const identity=[p.group==='story'?get('role'):'',get('gender')||'Gender not stated',get('pronouns'),p.profile?.age?.by==='guess'?'':get('age'),get('species')||'Human'].filter(Boolean).map(h).join(' · ');
     // Identity shares one line, so a change from the story shows its reason below it.
-    const learned=['gender','pronouns','age','species'].filter(f=>p.profile?.[f]?.by==='story'&&get(f)).map(row).join('');
+    const learned=['gender','pronouns','age','species'].filter(f=>['story','guess'].includes(p.profile?.[f]?.by)&&get(f)).map(row).join('');
     const uptake=uptakeLabel(p.direction?.uptake);
     const differ=(v.items||[]).filter(x=>x.kind==='conflict'&&x.name===p.name).flatMap(x=>x.parts.map(y=>y.label));
-    const glance=get('role')||get('core')||[get('gender'),get('age')].filter(Boolean).join(' · ')||'No profile yet';
+    const glance=get('role')||(get('core') && (p.profile.core.by==='guess'?'Guess · ':'')+get('core'))||
+        [get('gender'),get('age') && (p.profile.age.by==='guess'?'Guess · ':'')+get('age')].filter(Boolean).join(' · ')||'No profile yet';
     return '<article class="dv3-actor dv3-row" data-actor="'+h(p.name)+'"><div class="dv3-actor-head">'+opener('actor',p.name,p.name,unfold,glance)+
         (differ.length?'<small class="dv3-error">Lorebook differs</small>':'')+'<small class="dv3-muted">'+(p.ago===undefined?(p.heard===undefined?'Not seen yet':'Only spoken of, '+ago(p.heard)):'Seen '+ago(p.ago))+'</small>'+
         '<button data-actor-edit aria-label="Edit '+h(p.name)+'">Edit</button><button data-person="remove" aria-label="Remove '+h(p.name)+'" title="Take them out of Cast. You can bring them back.">Remove</button></div>'+(!unfold?'':
@@ -874,6 +877,7 @@ export function mount(get, action) {
         }
         // Remove can come to lie where Done was.
         if(target.matches('[data-actor-done]')) {tookOut=Date.now();editing='';refresh();return;}
+        if(target.dataset.actorKeep) {invoke('amend',{name:target.closest('[data-actor]').dataset.actor,field:target.dataset.actorKeep,value:target.dataset.value});return;}
         if(target.dataset.actorUndo) {invoke('undoProfile',target.dataset.actorUndo);return;}
         if(target.matches('.dv3-history-toggle')) {view='Timeline';refresh();return;}
         if(target.matches('[data-back-scene]')) {view='Scene';refresh();return;}

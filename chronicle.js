@@ -163,7 +163,8 @@ export function remembered(api,c) {
     let kept={};
     try {kept=api.getSnapshot?.({floor:c.chat.length-1,at:'after'}) ?? {};} catch {/* The summaries alone will do. */}
     const rows=(list,make)=>{let room=5000;return (Array.isArray(list)?list:[]).map(make).filter(t=>t && (room-=t.length)>0);};
-    return {history:book.text.slice(-40000),
+    // Source ranges are for local proof checks only. Requests send history text.
+    return {history:book.text.slice(-40000),nodes:Array.isArray(book.nodes)?book.nodes:[],
         places:rows(kept.scenes,x=>x?.name && [(Array.isArray(x.path)&&x.path.length?x.path:[x.name]).join(' › '),x.desc].filter(Boolean).join(' · ')),
         things:rows(kept.items,x=>x?.name && x.desc && x.name+' · '+x.desc),
         missing:book.coverage?.missingAiFloors ?? []};

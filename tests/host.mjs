@@ -6,7 +6,7 @@ const stubs={
     'chats.js':`export const hasPendingFileAttachment=()=>false;`,
     'personas.js':`export let user_avatar='guest.png';globalThis.dv3Stub.persona=v=>{user_avatar=v;};`,
     'group-chats.js':`export let group_generation_id=null,is_group_generating=false;globalThis.dv3Stub.group=v=>{group_generation_id=v;is_group_generating=v!==null;};`,
-    'world-info.js':`export const getWorldInfoSettings=()=>({world_info:{}});export const worldInfoCache=globalThis.dv3Stub.cache=new Map();export const newWorldInfoEntryTemplate={order:100,position:0};export const reloadEditor=()=>{};export const openWorldInfoEditor=()=>{};`,
+    'world-info.js':`export const getWorldInfoSettings=()=>({world_info:{}});export const worldInfoCache=globalThis.dv3Stub.cache=new Map();export const newWorldInfoEntryTemplate={order:100,position:0};export const reloadEditor=()=>{};export const saveWorldInfo=(name,data)=>{(globalThis.dv3Stub.queued??=[]).push(name);globalThis.dv3Stub.later={name,data};};export const openWorldInfoEditor=()=>{};`,
     'world-info-character-filter.js':`export const evaluateCharacterFilter=()=>({pass:true});export const migrateCharacterFilter=()=>{};`,
     'tags.js':`export const getTagKeyForEntity=()=>'';`,
     'ui.js':`export function mount(view,action){globalThis.dv3Stub.mounted={view,action};return ()=>{};}`,
@@ -20,11 +20,11 @@ registerHooks({resolve(specifier,context,next){
 }});
 let loaded=0;
 const E=Object.fromEntries(['WORLDINFO_ENTRIES_LOADED','GROUP_WRAPPER_STARTED','GROUP_WRAPPER_FINISHED','GENERATE_AFTER_DATA','MESSAGE_RECEIVED',
-    'GENERATION_AFTER_COMMANDS','GENERATION_STOPPED','GENERATION_ENDED','WORLD_INFO_ACTIVATED','CHAT_CHANGED','CHAT_LOADED','PERSONA_CHANGED',
+    'GENERATION_AFTER_COMMANDS','GENERATION_STOPPED','GENERATION_ENDED','WORLD_INFO_ACTIVATED','WORLDINFO_UPDATED','CHAT_CHANGED','CHAT_LOADED','PERSONA_CHANGED',
     'PERSONA_UPDATED','GROUP_UPDATED','CHARACTER_EDITED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED','MESSAGE_UPDATED'].map(x=>[x,x]));
 
 /** director(messages) and speaker(prompt, character, type) return text and may be async. */
-export async function host({director,speaker,characters,members,persona={name:'Guest',description:''},chat=[],books={},entry='../index.js'}) {
+export async function host({director,speaker,characters,members,persona={name:'Guest',description:''},chat=[],books={},worldInfo,lost,entry='../index.js'}) {
     const handlers={},extensionPrompts={},settings={story_director_v3:{profile:'test',budget:8192},connectionManager:{profiles:[{id:'test',name:'Test'}]}};
     const people=characters.map((c,i)=>({avatar:'c'+i+'.png',description:'',personality:'',scenario:'',first_mes:'',data:{},...c}));
     const s={chat,characterId:members?undefined:0,groupId:members?'g':null,chatMetadata:{integrity:'x'},name1:persona.name,
@@ -39,15 +39,26 @@ export async function host({director,speaker,characters,members,persona={name:'G
         await globalThis.storyDirectorV3Intercept(core,8192,()=>{aborted=true;},type);
         // ST ends a skipped turn like any other.
         if(aborted){await emit(E.GENERATION_ENDED,s.chat.length);return false;}
+        // World Info as SillyTavern does it: the lists, then what fits, told only when something did.
+        let world=[];
+        if(worldInfo){
+            const w=s.chatMetadata.world_info, l={globalLore:[],characterLore:[],personaLore:[],chatLore:Object.values(books[w]?.entries??{}).map(e=>({...structuredClone(e),world:w}))};
+            await emit(E.WORLDINFO_ENTRIES_LOADED,l);
+            const near=s.chat.slice(-2).map(m=>m.mes).join(' ').toLowerCase();
+            world=worldInfo(l.chatLore.filter(e=>!e.disable&&(e.constant||(e.key??[]).some(k=>near.includes(k.toLowerCase())))),l);
+            if(world.length)await emit(E.WORLD_INFO_ACTIVATED,world);
+        }
         const prompt=core.map(m=>({role:m.is_user?'user':'assistant',content:m.name+': '+m.mes}));
+        prompt.unshift(...world.filter(e=>!lost||!lost.test(e.content)).map(e=>({role:'system',content:e.content})));
         const injected=Object.values(extensionPrompts).filter(p=>p.value).sort((a,b)=>b.depth-a.depth);
         for(const p of injected)prompt.splice(prompt.length-p.depth,0,{role:'system',content:p.value});
         if(members)prompt.push({role:'system',content:'[Write the next reply only as '+people[index].name+'.]'});
         await emit(E.GENERATE_AFTER_DATA,{prompt},false);
         log.prompts.push(prompt);
-        const mes=await speaker(prompt,people[index],type), last=s.chat.at(-1);
-        if(type==='swipe'){last.swipes.push(mes);last.swipe_id=last.swipes.length-1;last.mes=mes;}
-        else s.chat.push({name:people[index].name,original_avatar:people[index].avatar,mes,swipe_id:0,swipes:[mes]});
+        // SillyTavern dates every message, and every version of a reply.
+        const gen_started=new Date().toISOString(), mes=await speaker(prompt,people[index],type), last=s.chat.at(-1), send_date=new Date().toISOString();
+        if(type==='swipe'){last.swipes.push(mes);last.swipe_id=last.swipes.length-1;last.mes=mes;Object.assign(last,{gen_started,send_date});}
+        else s.chat.push({name:people[index].name,original_avatar:people[index].avatar,mes,swipe_id:0,swipes:[mes],gen_started,send_date});
         await emit(E.MESSAGE_RECEIVED,s.chat.length-1,type);
         await emit(E.GENERATION_ENDED,s.chat.length);
         return true;
@@ -84,7 +95,7 @@ export async function host({director,speaker,characters,members,persona={name:'G
         // Text the Director added to the latest speaking prompt.
         direction:()=>log.prompts.at(-1).filter(m=>m.role==='system'&&/^\[(?!Write the next)/.test(m.content)).map(m=>m.content).join('\n'),
         packet:(i=-1)=>JSON.parse(log.director.at(i)[1].content),
-        async say(mes){s.chat.push({name:s.name1,is_user:true,mes});await generate('normal');await settle();return s.chat.at(-1).mes;},
+        async say(mes){s.chat.push({name:s.name1,is_user:true,mes,send_date:new Date().toISOString()});await generate('normal');await settle();return s.chat.at(-1).mes;},
         async swipe(){await generate('swipe');await settle();return s.chat.at(-1).mes;},
         async edit(index,mes){s.chat[index].mes=mes;await emit(E.MESSAGE_EDITED,index);},
         /** The player starts writing in the message box. */

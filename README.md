@@ -6,6 +6,14 @@ A standalone SillyTavern extension for card-based storytelling. An agent reads t
 
 That statement now opens both the planning prompt and the private Director chat.
 
+## Alpha 33.2 · Editing Cast
+
+Edit a person in **Cast** to set a new starting point for this chat. Earlier dialogue, card refreshes and old memories cannot overwrite the edited field. New events can still change it. A return to a recently replaced description needs two later moments. BaiBai Book summaries count when their source messages all came after the edit. Existing edits from an older version are protected from the first time you open the chat in this version.
+
+The next scheduled profile update can suggest an age range, appearance, core traits or voice for up to three people in the scene. **Guess** marks a suggestion. Choose **Keep** to make it a fact, edit it, or clear it to leave the field blank. You can also use **Refresh profiles** to check for missing details. This uses the existing background profile request.
+
+The writer can use a suggestion where the story leaves a detail open. It stays out of saved lorebook entries and Director evidence until you keep it or play establishes it. The managed Cast entry follows confirmed changes. Original books and locked entries remain intact.
+
 ## Alpha 33.1 · Sharing the scene with the writer
 
 The Director watches the whole experience. The writer and your preset handle the immediate scene. If an ordinary exchange, quiet moment or confrontation is developing on its own, the Director leaves it alone. Your chosen experience can describe a future without deciding your actions or guaranteeing that ending.

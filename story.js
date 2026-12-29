@@ -160,9 +160,14 @@ export const addSaid=(list,pos,values,limit)=>add(list,pos,{from:pos.turn,...val
 // A fork gets a copy of the entire ST header. Remove events beyond the fork even if
 // the user later types the same words. Retain alternate swipes within the original chat.
 export function trimBranch(data, pos, identity) {
+    // Earlier versions kept manual edits without dates. Protect the saved
+    // profile up to this opening and let later play develop it normally.
+    for (const e of data.profiles??[]) if (e.by==='you' && e.field && e.time==null) {
+        e.time=Date.now();e.through=pos.keys.length-1;
+    }
     if (data.origin && data.origin !== identity) {
         const valid = new Set(pos.keys);
-        for (const k of ['frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed','profiles','profileRuns','corrections']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
+        for (const k of ['frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed','profiles','guesses','profileRuns','corrections']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
     }
     data.origin = identity;
 }
@@ -299,7 +304,7 @@ export const carryLore=(lore,to)=>{for (const k of ['changes','asks','runs']) fo
 function carry(data,to) {
     const move=x=>{if (to.has(x?.at)) x.at=to.get(x.at);if (to.has(x?.from)) x.from=to.get(x.from);};
     const frames=[...data.frames,...(data.milestones??[])];
-    for (const k of ['receipts','notes','messages','specialists','presence','feedback','dismissed','profiles','profileRuns','corrections']) (data[k]??[]).forEach(move);
+    for (const k of ['receipts','notes','messages','specialists','presence','feedback','dismissed','profiles','guesses','profileRuns','corrections']) (data[k]??[]).forEach(move);
     if (data.lore) carryLore(data.lore,to);
     for (const f of frames) {
         move(f);move(f.state?.uptake);
@@ -530,7 +535,10 @@ export function direction(c,names=[],line=c.chat.at(-1)) {
     const speech=/["“”]/, starred=!speech.test(mes) && mes.match(/\*[^*]+\*/g);
     const told=starred ? starred.join(' . ').replaceAll('*','') : mes.replace(/["“][^"“”]*["”]/g,' ¶ ').replace(/["“][^"“”]*$/,' ¶ ');
     const sure=!!starred || speech.test(mes) || c.chat.slice(-40).some(m=>m.is_user && speech.test(m.mes));
-    if (others && new RegExp(`(?:^|[.!?;,:¶\\n—–]|\\b(?:then|and|while|after|before|later|meanwhile|suddenly|until)\\b)\\s*(?:${others})\\s+(?:(?:then|just|now|slowly|quickly|suddenly|finally|only)\\s+)?${sure?'':BE}${TOLD}`,'iu').test(told)) return 'full';
+    // "I put it where A and B sit" gives a location. Leave any following event intact.
+    const list=others && `(?:${others})(?:\\s*,\\s*(?:${others}))*\\s*,?\\s+and\\s+(?:${others})\\b`;
+    const actions=others && told.replace(new RegExp(`\\b(?:(?:where|wherever|which|whom|whose|so that)\\s+${list}|so\\s+${list}(?=\\s+(?:can|cannot|could)\\b))`,'giu'),' ');
+    if (others && new RegExp(`(?:^|[.!?;,:¶\\n—–]|\\b(?:then|and|while|after|before|later|meanwhile|suddenly|until)\\b)\\s*(?:${others})\\s+(?:(?:then|just|now|slowly|quickly|suddenly|finally|only)\\s+)?${sure?'':BE}${TOLD}`,'iu').test(actions)) return 'full';
     if (setsScene(told)) return 'partial';
     // Narrating an event needs no named actor. Keep quoted speech and the player's own actions out.
     const passage=told.trim(), staged=/^then\s+/i.test(passage);
