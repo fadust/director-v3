@@ -95,7 +95,7 @@ export function narratorNudge(prompt,name) {
         prompt[prompt.length-1]={...last,content:'[Begin with the narration label '+JSON.stringify(name+':')+' once. Then write continuous prose with quoted dialogue, no other speaker labels. Only the cast speak. The narrator stays outside the scene.]'};
     }
 }
-export function sceneContext(c,pos,state,described=new Set(),inBook=false) {
+export function sceneContext(c,pos,state,described=new Set(),inBook=false,hasCue=false) {
     if(!pos.group)return '';
     const active=c.characters[c.characterId]?.avatar;
     const unified=pos.unified && active===pos.lead?.id;
@@ -117,7 +117,8 @@ export function sceneContext(c,pos,state,described=new Set(),inBook=false) {
     const residents=unified?list.filter(m=>m.role==='character'&&m.presence==='unknown').slice(0,60).map(m=>m.name):[];
     const audience=list.filter(m=>m.presence==='present'||m.presence==='remote').map(m=>[m.name,m.presence]);
     const format=unified?JSON.stringify(pos.lead.name).replace(/[{}<>]/g,'')+' is the narration label only, never someone in the scene. Write one continuous scene, the cast in their own voices.':
-        'Write only the selected speaker. The others reply for themselves.';
+        'Write only the selected speaker. The others reply for themselves.'+
+        (hasCue?' If a cue involves someone else, let this speaker notice, report or react to it in their own way.':'');
     return '[Director · '+format+' World cards are the setting, never a person. What was played outranks how a card opens. Positions, injuries, clothing, objects and the time are as last played. Whoever is elsewhere can only reach in from there. Each person knows only what they witnessed or learned.]\n'+
         JSON.stringify({inContact:audience,elsewhere:away,unplaced:residents,profiles:fields}).replace(/\{\{/g,'(');
 }

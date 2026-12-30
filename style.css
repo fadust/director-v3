@@ -45,6 +45,10 @@
 .dv3-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:18px; }
 .dv3-watch { display:flex; align-items:center; gap:12px; margin:14px 0; padding:12px 0; border-block:1px solid #8885; }
 .dv3-watch button { flex:none; }
+.dv3-activity { margin:14px 0; }
+.dv3-activity strong { color:var(--dv3-accent); }
+#dv3-content input#dv3-activity { padding:0; margin:5px 0; cursor:pointer; accent-color:var(--dv3-accent); }
+.dv3-activity small { display:block; line-height:1.4; }
 .dv3-watch span { font-size:13px; line-height:1.4; opacity:.85; }
 .dv3-pace { display:flex; gap:10px; margin:14px 0 0; font-size:13px; line-height:1.5; }
 .dv3-pace strong { flex:none; color:var(--dv3-accent); }

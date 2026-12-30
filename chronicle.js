@@ -1,7 +1,7 @@
 // What the story adds to the chat's own lorebook. A starter world fills in what a bare
 // card leaves open. After that, small changes, each with the words that show it.
 import {extractJson} from './json.js';
-import {readReply,wasPlayed,cut} from './story.js';
+import {readReply,wasPlayed,cut,excerpt,hiddenState} from './story.js';
 import {prompt,parted} from './prompts.js';
 import {cleanKeys,newEntry,roomForAlways,levelIsYours,EXTRA,originOf,refusals,isRefused} from './book.js';
 
@@ -24,6 +24,7 @@ Keep a story's lorebook true to what was played. messages are the story. entries
 ${worldly('')}
 Record only what will still matter many scenes later and is about the world: a place, group, object, custom, working, lasting event or the one big situation everyone is in. Never a mood, talk, a guess, a plan, a retelling of the scene, or what a named person is like, feels or looks like. People are kept elsewhere. Most scenes change nothing.
 - edit: an entry is no longer right, or gains one lasting fact. find: the exact words of the entry to replace, or "" to add at its end. put: the new words. Change as little as possible.
+- Keep a lasting change to a threat, arrangement or public identity with the affected situation or agreement. Say who learned what and how. Keep private names private. A request is not a promise. Skip routine updates already covered by memory.
 - add: a new thing no entry and none of others covers. text: at most 60 words. keys: one to four names people would say when it comes up, never common words. every_scene: true only for what touches every scene.
 - When something people still speak of is destroyed, closed or over, edit its entry so that it says so and what is left.
 - off: only for what nobody will speak of again. on: something that was off is back.
@@ -64,7 +65,7 @@ export function recent(c,pos,from,limit,size) {
     for (let id=c.chat.length-1;id>=from && messages.length<limit && room>200;id--) {
         const m=c.chat[id];
         if (!wasPlayed(m)) continue;
-        const text=played(m).slice(0,Math.min(2400,room)).trim();
+        const text=excerpt(played(m),Math.min(messages.length<6?4000:2400,room));
         room-=text.length;
         if (text) messages.unshift({number:id,from:m.is_user?pos.persona.name:m.name,...(m.is_user?{player:true}:{}),text});
     }
@@ -131,7 +132,7 @@ const lastRun=(lore,pos)=>{const valid=new Set(pos.keys);return parseInt(lore.ru
 export function chronicleDue(c,pos,d,force) {
     if (!d.lore || d.lore.left || d.lore.rebuild) return false;
     const from=lastRun(d.lore,pos), replies=c.chat.slice(from).filter(isReply).length, valid=new Set(pos.keys);
-    if (force) return replies>0;
+    if (force || hiddenState(c,pos,d)?.shown?.index>=from) return replies>0;
     return replies>=12 || (replies>=2 && !!d.frames.filter(f=>valid.has(f.at) && parseInt(f.at,10)>from).at(-1)?.state.sceneEnded);
 }
 const EARLIER=`

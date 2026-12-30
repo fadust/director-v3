@@ -6,7 +6,7 @@ import {mark} from './story.js';
 import {castFacts,finder,samePerson} from './profiles.js';
 import {prompt} from './prompts.js';
 
-const COMPARED={gender:'Gender',pronouns:'Pronouns',age:'Age',species:'Race or species',look:'Appearance',core:'Core personality',ties:'Ties',change:'Changed in play'};
+const COMPARED={gender:'Gender',pronouns:'Pronouns',age:'Age',species:'Race or species',role:'Job or role',look:'Appearance',core:'Core personality',ties:'Ties',change:'Changed in play'};
 const PEOPLE=12, ENTRY=1500, REQUEST=18000;
 const facts=profile=>Object.fromEntries(Object.keys(COMPARED).filter(f=>profile[f]).map(f=>[f,profile[f]]));
 const about=(entry,name,names)=>finder(name,names).test([entry.title,...entry.keys,entry.content].join('\n'));

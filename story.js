@@ -115,6 +115,7 @@ export function reading(data, pos) {
     return {frame, latest, note, messages, receipt,viewFrom,experienceChanged,personaChanged};
 }
 export function remember(data,pos,values) {
+    preserveTimeline(data);
     const milestones=data.milestones ??= [];
     if(data.frames.length>=24) {
         const oldest=data.frames[0];
@@ -131,6 +132,127 @@ export function remember(data,pos,values) {
     const viewFrom=prior.viewFrom;
     const item={...values,viewFrom,at:pos.at,who:pos.who,experienceId:data.experience?.id};
     add(data.frames,pos,item,24);
+    saveMark(data,chapterMark(item));
+}
+// Timeline is a view of play, independent of the rolling planner. Store boundaries
+// and receipts, never another transcript. Keep each judgment on the turn that made it.
+function chapterMark({at,who,state:s}) {
+    return {at,who,theme:s.theme,end:s.sceneEnded||undefined,
+        change:s.movement&&cut(s.movement,180),answer:s.uptake?.at,result:s.uptake?.result};
+}
+function saveMark(data,item) {
+    const log=data.chapters??=[];
+    const old=log.findLast(x=>x.at===item.at && x.who===item.who);
+    if(old) {
+        if(old.answer && !item.answer) {delete item.answer;delete item.result;}
+        Object.assign(old,item);
+    }
+    else log.push(item);
+}
+// Before this version some deliveries survived only on an archived reading.
+function* savedMarks(data) {
+    for(const f of [...(data?.milestones??[]),...(data?.frames??[])]) {
+        yield chapterMark(f);
+        for(const r of f.deliveries??[]) yield {at:r.at??r,who:f.who,sent:true,
+            cue:r.mode==='watch'?f.archivedWatch:f.archivedCue};
+    }
+    for(const {at,who,cue} of data?.receipts??[]) yield {at,who,sent:true,cue};
+}
+export function preserveTimeline(data) {
+    if(!data.chapters?.length) for(const item of savedMarks(data)) saveMark(data,item);
+}
+// Keep the words of a quote through emphasis, smart quotes or line wrapping.
+const plainWords=t=>' '+String(t??'').normalize('NFKC').toLowerCase().replace(/['’*_]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()+' ';
+export const quotes=(text,quote)=>plainWords(quote).length>2 && plainWords(text).includes(plainWords(quote));
+// These marks belong to selected replies. Never keep the premise in a receipt.
+export function hiddenState(c,pos,data) {
+    const secret=data?.hidden;
+    if(!secret)return;
+    const traces=[];
+    let shown, sent;
+    for(const mark of data.chapters??[]) {
+        if(!mark.secret && !mark.attempt)continue;
+        const i=parseInt(mark.at)-1;
+        if(pos.keys[i+1]!==mark.at)continue;
+        if(mark.attempt===secret.order)sent=i;
+        const proof=mark.secret;
+        if(proof?.id!==secret.id || !quotes(readReply(c.chat[i]?.mes||'').text,proof.quote))continue;
+        if(proof.kind==='shown')shown={...proof,index:i};
+        else if(!traces.includes(proof.quote)) traces.push(proof.quote);
+    }
+    return {...secret,traces:traces.slice(-3),shown,sent,ready:!!secret.manual && sent===undefined && !shown};
+}
+export function markSecret(data,pos,proof) {
+    const at=pos.keys[proof.index+1];
+    if(!at || !data.hidden)return;
+    saveMark(data,{at,who:pos.who,secret:{...proof,id:data.hidden.id}});
+}
+export function delivered(data,pos,receipt) {
+    preserveTimeline(data);
+    add(data.receipts,pos,receipt);
+    saveMark(data,{at:pos.at,who:pos.who,sent:true,cue:receipt.cue,...(receipt.attempt?{attempt:receipt.attempt}:{})});
+}
+function passage(text,book=false) {
+    return text.replace(trackers,'').replace(/\[PLAN\][\s\S]*?\[\/PLAN\]|<(svt|trk)\b[^>]*>[\s\S]*?<\/\1>/gi,'')
+        .replace(/(?:\*\*)?(?:RIDE BOOKER|Suggested actions:)[\s\S]*$/i,'').replace(book?/[ \t]+/g:/\s+/g,' ').trim();
+}
+export function chapters(c,pos,data,book) {
+    const valid=new Set(pos.keys), marks=new Map(), answers=new Map();
+    const keep=item=>{
+        if(item.who!==pos.who || !valid.has(item.at))return;
+        marks.set(item.at,{...marks.get(item.at),...item});
+        if(item.answer && valid.has(item.answer)) answers.set(item.answer,item.result);
+    };
+    for(const m of data?.chapters??[]) keep(m);
+    for(const item of savedMarks(data)) keep(item);
+    const skip=pos.members?openingIds(c,pos):new Set();
+    const pages=[];
+    let page,lastTheme='',next=true;
+    const nodes=new Map();
+    // Book can bridge older compressed stretches. Never stand in for a new swipe.
+    for(const n of book?.nodes??[]) {
+        if(Number.isInteger(n.floorStart) && Number.isInteger(n.floorEnd) && n.floorStart>=0 &&
+            n.floorEnd>=n.floorStart && n.floorEnd<c.chat.length-1 && n.text &&
+            c.chat.slice(n.floorStart,n.floorEnd+1).every((m,j)=>!skip.has(n.floorStart+j) &&
+                (m.is_user || m.extra?.bbs_hidden && (m.swipe_id??0)===(m.extra.bbs_leaf?.swipe??0))))
+            nodes.set(n.floorStart-(c.chat[n.floorStart-1]?.is_user?1:0),n);
+    }
+    for(let i=0;i<c.chat.length;i++) {
+        const m=c.chat[i], at=pos.keys[i+1], mark=marks.get(at);
+        if(skip.has(i)||!wasPlayed(m)||m.extra?.bbs_internal_notice) continue;
+        const n=nodes.get(i);
+        const reply=readReply(n?.text??m.mes);
+        const text=passage(reply.text,!!n);
+        // A review after a reply also covers the player's line just before it.
+        const theme=(m.is_user && marks.get(pos.keys[i+2])?.theme) || mark?.theme;
+        // A new caption for every turn isn't a scene break. Keep short exchanges together.
+        const changed=theme && lastTheme && lastTheme!==theme && page?.rows.length>=6;
+        const kind=n?'Book':!text?'Gap':'Chat';
+        const answering=!m.is_user && c.chat[i-1]?.is_user;
+        if(next || kind!==page.kind || (n && n.floorEnd>n.floorStart) || (!answering && (changed || page.rows.length>=12))) {
+            page={first:i,kind,rows:[]};
+            pages.push(page);
+        }
+        if(theme) lastTheme=page.theme=theme;
+        page.time||=n?.timeStart||reply.time;
+        page.last=n?.floorEnd??i;
+        next=false;
+        if(n) page.rows.push({index:n.floorStart,speaker:'BaiBai Book',text});
+        // A compressed passage can cover several deliveries. Keep their actual
+        // reply and outcome separate from the Book's account.
+        for(let j=i;j<=page.last;j++) {
+            const key=pos.keys[j+1], inner=marks.get(key), said=c.chat[j];
+            if(inner?.theme) lastTheme=page.theme=inner.theme;
+            if(!said.is_user && inner?.end) next=true;
+            if(n && !inner?.sent && !inner?.secret) continue;
+            page.rows.push({index:j,speaker:said.is_user?'You':said.name,
+                text:excerpt(n?passage(readReply(said.mes).text):text,200),sent:inner?.sent,
+                secret:inner?.secret?.id===data?.hidden?.id?inner?.secret:undefined,
+                cue:inner?.cue,uptake:answers.get(key),change:inner?.change});
+        }
+        i=page.last;
+    }
+    return pages.reverse();
 }
 export function timeline(data,pos) {
     if(!data)return [];
@@ -167,7 +289,11 @@ export function trimBranch(data, pos, identity) {
     }
     if (data.origin && data.origin !== identity) {
         const valid = new Set(pos.keys);
-        for (const k of ['frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed','profiles','guesses','profileRuns','corrections']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
+        for (const k of ['chapters','frames','milestones','notes','messages','receipts','specialists','presence','feedback','dismissed','profiles','guesses','profileRuns','corrections']) data[k] = (data[k]||[]).filter(x => valid.has(x.at));
+    }
+    if (data.castReset?.from>pos.keys.length-1) {
+        data.castReset.from=pos.keys.length-1;
+        data.castReset.versions=[];
     }
     data.origin = identity;
 }
@@ -179,28 +305,118 @@ const START=/<bbs_start\b[^>]*>([^<]*)<\/bbs_(?:start|end)>/gi, END=/<bbs_end\b[
 // Colours and layout around the words. Named blocks such as <tracker> are read elsewhere.
 const MARKUP=/<\/?(?!(?:tracker|state|status|statusblock|scene_state|status_tracker|tracking|state_tracker|scene_tracker|svt|trk)\b)[a-z#][\w#:.-]*(?:[\s=][^<>]*)?>/gi;
 const statusLine = /^\s*\[(?:[^\[\]\n]*(?:\||&#124;)){2}[^\[\]\n]*\][ \t]*(?=\r?\n|$)/;
-// Panels nest, so depth is counted. Without tags they are all that marks the edge.
-function withoutPanels(source) {
-    let text='', depth=0, from=0;
-    for (const tag of source.matchAll(/<(\/?)details\b[^>]*>/gi)) {
-        if (!tag[1]) {if (!depth++) text+=source.slice(from,tag.index);}
-        // A stray closing tag is left by an unbalanced panel.
-        else {if (!depth) text+=source.slice(from,tag.index);else depth--;from=tag.index+tag[0].length;}
+// Preset output is untrusted text. Never open it as a document. Only a named
+// panel (or a titled disclosure) can contribute advisory notes.
+const panel=/^(?:details|tracker|state|status|statusblock|scene_state|status_tracker|tracking|state_tracker|scene_tracker|threads|internal_states|gm_notebook|world_ledger|story_notes|sola_hud|hud_summary|svt|trk|ride_booker)$/i;
+const heading=/\b(?:ride booker|goals\s*\/\s*agendas|social dynamics|living world|story (?:threads|notes)|world ledger|internal states|gm['’]?s notebook|npc (?:agenda|location)s?|status|thread keeper|bonds|tracker|plot points|relationships|factions|seeds|ramifications|inventory|quests|inner feelings|plotlines|continuity|undercurrents|companions|meanwhile|world sim|physics & world)\b/i;
+const fields={ch:'Chapter',cs:'Cast',lc:'Location',wx:'Weather',tm:'Time',bg:'Background',hg:'Hunger',th:'Thirst',ai:'Condition',sx:'Motives'};
+const markup=/<(\/?)([a-z][\w:.-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+function plainNotes(raw) {
+    const lines=raw.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').replace(/<(script|style|pre|code|svg|think(?:ing)?|thoughts?|reasoning|analysis|true_thoughts?|bbi_image|image(?:_?prompt)?|suggest(?:ed)?_?actions?|choices|ob)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'\n')
+        .replace(markup,(_,end,tag)=>{
+            tag=tag.toLowerCase();
+            if(!end && Object.hasOwn(fields,tag))return '\n'+fields[tag]+' · ';
+            return /^(?:b|i|em|strong|span|a|u|font|small|sub|sup)$/.test(tag)?'':'\n';
+        })
+        .replace(/&(?:nbsp|#160);/gi,' ').replace(/&amp;/gi,'&').replace(/&#124;/g,'|')
+        .replace(/\{\{[\s\S]*?\}\}|[*#_~]/g,'').split(/\r?\n/);
+    const kept=[];
+    for(let line of lines) {
+        line=line.replace(/\s+/g,' ').trim();
+        if(!line||/[<>{}\x60]/.test(line)||!/\p{L}|\d/u.test(line)||/^.{0,4}(?:RIDE BOOKER|Tracker)$/i.test(line))continue;
+        if(/^(?:[-•]\s*)?(?:suggested (?:actions|replies)|image prompts?|choices for|next actions?|what (?:can|will) you do|reasoning|analysis|chain of thought)\b/i.test(line))break;
+        if(/^(?:[-•]\s*)?(?:\[(?:D|R)\]|(?:debug|instructions?|prompt|system|assistant|could pay off by|ignore (?:all|previous))\b)/i.test(line))continue;
+        kept.push(line);
     }
-    return depth ? text : text+source.slice(from);
+    return kept.join('\n');
 }
+function panels(source,collect=false) {
+    if(!/[<&]|RIDE BOOKER|\[PLAN\]/i.test(source))return {body:source,notes:''};
+    const text=source.replace(/\[PLAN\][\s\S]*?(?:\[\/PLAN\]|(?=<bbs_start\b))/gi,'')
+        .replace(/&(?:amp;)?(?:lt|#0*60|#x0*3c);/gi,'<').replace(/&(?:amp;)?(?:gt|#0*62|#x0*3e);/gi,'>')
+        .replace(/<!--[\s\S]*?-->|<(script|style|thinking|think|reasoning|analysis|svg|image_prompt|suggested_actions)\b[^>]*>(?:[\s\S]*?<\/\1>|[\s\S]*?(?=<bbs_start\b))/gi,'');
+    let body='',from=0,begin=0;
+    const stack=[],found=[];
+    for(const tag of text.matchAll(markup)){
+        const name=tag[2].toLowerCase();
+        // A broken wrapper before the scene cannot swallow the dated reply.
+        if(name==='bbs_start' && !tag[1] && stack.length){stack.length=0;from=tag.index;}
+        if(!panel.test(name) && !(name==='div' && (stack[0]==='div' || (!stack.length && /(?:tracker|story.notes|world.ledger|status.panel)/i.test(tag[0])))))continue;
+        if(!tag[1]){
+            if(tag[0].endsWith('/>'))continue;
+            if(!stack.length){body+=text.slice(from,tag.index);begin=tag.index;}
+            stack.push(name);
+        }else if(stack.length){
+            const matched=name===stack.at(-1);
+            if(!matched && stack.length>1) {
+                const enclosing=stack.lastIndexOf(name);
+                if(enclosing<0)continue;
+                stack.length=enclosing;
+            } else stack.pop();
+            if(stack.length)continue;
+            from=tag.index+tag[0].length;
+            if(!collect||!matched)continue;
+            const raw=text.slice(begin,from);
+            if(name==='details' && !heading.test(raw.slice(0,320).replace(markup,' ')))continue;
+            const clean=plainNotes(raw);
+            if(clean && !/^.{0,4}(?:Story Threads|GM['’]?s Notebook|Status)$/i.test(clean)) found.push(clean);
+        }
+    }
+    if(!stack.length)body+=text.slice(from);
+    const start=body.search(/^[ \t*#📕]*RIDE BOOKER[ \t*:]*\r?$/im);
+    if(start>=0){
+        if(collect)found.push(plainNotes(body.slice(start)));
+        body=body.slice(0,start);
+    }
+    return {body,notes:found.join('\n').trim()};
+}
+export async function writerNotes(c,pos,viewFrom=0) {
+    const hidden=pos.members?openingIds(c,pos):null;
+    const i=c.chat.findLastIndex((m,j)=>!m.is_user&&!m.is_system&&!m.extra?.bbs_internal_notice&&!hidden?.has(j));
+    if(i<viewFrom || i<0)return '';
+    let notes=panels(String(c.chat[i].mes??''),true).notes;
+    if(!notes)return '';
+    // Measure the final text with ST's active tokenizer, never the wrapper.
+    if(c.getTokenCountAsync) try {
+        for(let n=0;n<3;n++) {
+            let timer;
+            const count=await Promise.race([c.getTokenCountAsync(notes),new Promise(resolve=>{
+                timer=setTimeout(()=>resolve(0),1200);
+            })]).finally(()=>clearTimeout(timer));
+            if(!(count>0))break;
+            if(count<=1000)return notes;
+            notes=cut(notes,Math.floor(notes.length*980/count));
+        }
+    } catch {/* Tokenizer unavailable. */}
+    const bytes=new TextEncoder().encode(notes);
+    return bytes.length<=1000?notes:new TextDecoder().decode(bytes.slice(0,1000)).replace(/\uFFFD$/,'').trimEnd();
+}
+// Keep both the setup and the outcome inside a bounded message.
+export function excerpt(value, limit) {
+    if (typeof value !== 'string'||limit<=0) return '';
+    if(limit<5)return value.trim().slice(0,limit);
+    const clean = value.trim();
+    if (clean.length <= limit) return clean;
+    const head = Math.floor((limit - 3) / 2);
+    return clean.slice(0, head) + ' … ' + clean.slice(-(limit - head - 3));
+}
+
 /** The story in a reply, and the last story time it gives. */
 export function readReply(mes) {
     // Reasoning can talk about the tags before the reply uses them.
-    const source=String(mes??'').replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+    const source=panels(String(mes??'')).body;
     const starts=[...source.matchAll(START)], ends=[...source.matchAll(END)];
     const time=[...starts,...ends].sort((a,b)=>a.index-b.index).at(-1)?.[1].trim().slice(0,120) ?? '';
     const from=starts.length ? starts[0].index+starts[0][0].length : 0;
     const last=ends.findLast(e=>e.index>=from);
-    const tidy=text=>withoutPanels(text).replace(START,'').replace(END,'')
+    const tidy=text=>text.replace(START,'').replace(END,'')
         .replace(/(?:\r?\n)?<(bbi_image|bbs_items|bbs_vars|true_thoughts?)\b[^>]*>[\s\S]*?<\/\1>/gi,'')
         .replace(/^[ \t]*\[COLORS:[^\]\n]*\][ \t]*$/gim,'').replace(MARKUP,'').replace(statusLine,'').trim();
-    const played=tidy(source.slice(from,last?.index));
+    // A closing timestamp can be followed by more play and a mislabelled final start.
+    // With a genuine new opening directly after the end, read that unfinished section too.
+    const open=last && starts.at(-1)?.index>last.index ? starts.at(-1) : null;
+    const to=open ? (tidy(source.slice(last.index+last[0].length,open.index)) ? open.index : undefined) : last?.index;
+    const played=tidy(source.slice(from,to));
     // Tags with nothing between them mark no scene. Read the reply as it stands.
     return {text:/[\p{L}\p{N}]/u.test(played) ? played : tidy(source),time};
 }
@@ -221,11 +437,10 @@ function visibleScene(c, pos, book, limit) {
         if (current) {
             seenReply=true;
             storyTime=reply.time;
+            const inline=String(m.mes??'').match(trackers)?.at(-1);
+            if(inline) tracker=plainNotes(inline);
         }
-        const text = spoken.replace(/\*\*Suggested actions:\*\*[\s\S]*$/i,'').replace(trackers, found => {
-            if (current) tracker = 'Message '+id+' · '+found;
-            return '';
-        }).trim();
+        const text = spoken.replace(/\*\*Suggested actions:\*\*[\s\S]*$/i,'').replace(trackers,'').trim();
         if (missing.delete(id) && m.is_system && text && !m.is_user && pending.length < 3)
             pending.unshift('Unsummarized reply '+id+' · '+text.slice(-900));
         if (m.is_system || !text || scene.length>=limit) continue;
@@ -303,6 +518,7 @@ export const carryLore=(lore,to)=>{for (const k of ['changes','asks','runs']) fo
 // The same story under new keys, after Continue or a correction in an older message.
 function carry(data,to) {
     const move=x=>{if (to.has(x?.at)) x.at=to.get(x.at);if (to.has(x?.from)) x.from=to.get(x.from);};
+    for(const m of data.chapters??[]) {move(m);if(to.has(m.answer))m.answer=to.get(m.answer);}
     const frames=[...data.frames,...(data.milestones??[])];
     for (const k of ['receipts','notes','messages','specialists','presence','feedback','dismissed','profiles','guesses','profileRuns','corrections']) (data[k]??[]).forEach(move);
     if (data.lore) carryLore(data.lore,to);
@@ -585,12 +801,13 @@ export function swipeAnchor(pos,data,frame,reply) {
     });
     if (matched) return frame.at;
 }
+export const activityMatches=(data,frame)=>frame?.state?.yours || (frame?.activity??3)===(data?.activity??3);
 export function playable(c, pos, data, mode='normal',roundAnchor=null) {
     if (!data?.enabled || data.paused || !pos.available) return null;
     const {frame:original,note}=reading(data,pos);
     const reserve=mode==='watch' && original?.at===pos.at && original.state.watch;
     const frame=reserve?{...original,state:{...original.state,...reserve}}:original;
-    if (holdPreview(c,frame) || !frame?.state.cue || frame.extended || frame.noteId !== note?.id) return null;
+    if (!activityMatches(data,frame) || holdPreview(c,frame) || !frame?.state.cue || frame.extended || frame.noteId !== note?.id) return null;
     const anchor = c.chat.at(-1)?.is_user ? pos.keys.at(-2) : pos.at;
     if (frame.at !== pos.at && frame.at !== anchor && frame.at !== roundAnchor) return null;
     if (data.receipts.some(x=>x.frame===frame.id && pos.keys.includes(x.at))) return null;

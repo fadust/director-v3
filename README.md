@@ -6,6 +6,54 @@ A standalone SillyTavern extension for card-based storytelling. An agent reads t
 
 That statement now opens both the planning prompt and the private Director chat.
 
+## Alpha 34.5 · Hidden truth
+
+Open **Scene → Hidden truth** to save one private fact for this chat. Write just the fact to be revealed. The saved chat and the Director model have access to it. Prompt previews omit the private field. Clearing or replacing a premise leaves played history in place.
+
+A useful trace changes something in the current story. The Director can use a grounded opportunity after the Experience has delivered, or when the player makes a discovery supported by a played trace. In free play, discovery and **Reveal now** still work. Reveal now uses the next eligible reply. A fully player-directed turn takes priority. A skipped reveal can be requested again.
+
+Check the editor for played traces, the confirmed quote and witnesses. The Timeline shows those details under spoilers. Cast and lore updates read actual play. A swipe selects its own outcome. Confirmation requires a matching passage and the Director’s reading of it. A model can still misjudge an implication or give away a secret in different words. This is story pacing, not secure storage.
+
+## Alpha 34.4 · Director activity
+
+The Scene slider applies to this chat. Moving it costs no request. The next normal review plans at the new level. A move you wrote stays ready. Automatic cues planned for a different level stay out.
+
+| Level | When a cue can help |
+|---|---|
+| 1 · On call | You ask the Director to intervene. With no waiting move, Watch next beat leaves the reply to the cast. |
+| 2 · Reserved | A promise, appointment, debt or consequence comes due. |
+| 3 · Balanced | The default. Let a flowing scene play and act at a grounded opening. |
+| 4 · Active | People can pursue their own business. A plausible connection in the current exchange can change the situation. |
+| 5 · Restless | Once you respond, another live plan may cross into the same exchange if the scene gives it an opening. |
+
+The setting changes timing. The chosen Experience and Genre still set the stakes. One cue at most. The player’s own direction comes first.
+
+## Alpha 34.3 · Writer notes
+
+When the selected reply includes a recognized tracker, the Director can read its information privately during the usual review. Notes are advisory. They supply no proof for a cue and are excluded from profile, lorebook and Timeline passages. A swipe or a later reply replaces the previous notes. Plain replies add no planning instruction. The limit is 1,000 tokens of cleaned notes using SillyTavern’s tokenizer, with a smaller byte limit when counting is unavailable. Unknown formats may be skipped.
+
+## Alpha 34.2 · Story timeline
+
+Open **Scene → Story timeline**. Expand a chapter to see played excerpts, the player’s actions and what followed on the selected branch. A sent cue can remain unconfirmed or go unplayed. **Show spoilers** adds the direction and the Director’s interpretation. Chapter breaks follow the Director’s scene and theme changes, with long stretches split for reading. Older compressed play can use BaiBai Book summaries. Missing passages are marked. Restarting the Director preserves the timeline. Opening it makes no model request.
+
+## Alpha 34.1 R5 · Cast reset baseline
+
+Installing this version leaves the current chat and Cast alone. **Reset the Cast** starts from the people on the original cards and in their source lorebooks. It clears manual Cast changes for that chat. Only new appearances in play or people added by hand bring the rest back. After a new appearance, changed Book fields can supply missing details again. Earlier summaries and plans remain part of the story. Use Undo within 15 seconds to restore the previous Cast.
+
+## Alpha 33.3 R9 · Long View plots and plans
+
+The chosen experience can support up to three plots at once. In Plans, reveal spoilers to see what is at stake in each plot, what event can bring it into play, and what could change. The Director chooses one opening for the writer. A delayed plot can wait while another moves. Turning down an offer closes that approach. Drop a plot in Plans to set the whole matter aside. A quiet scene can keep developing. When a player finishes a move and returns to daily work, an actor can carry a plot forward without the player having to introduce the next event. The writer and player decide the responses. The Director adapts each plan to what actually happened. A repeated question can stay unanswered. The Director checks what actually changed before giving the exchange more time. Once an exchange ends, a stale note can no longer hold back a new one. Every move still needs a cause.
+
+Long replies keep both the setup and the outcome for Cast and lorebook reviews. Between scheduled Cast reviews, older exchanges can use part of the summary budget so an earlier appointment stays visible. A misplaced final time tag no longer cuts off the decision just before it. Cast can keep a public name alongside a legal one. If only BaiBai Book has someone's job, the writer can use that title for this reply. A Cast edit or an explicit clear takes priority.
+
+Existing chats keep their history. Reload SillyTavern after updating. Let the next review use the selected reply. No reset or lorebook rebuild is needed.
+
+## Alpha 33.2 Trial 6 · Jobs and relationships
+
+Use **Cast → Edit → Job or role** for an occupation, title or regular duty. Use **Ties** for relationships. Changing one leaves the other in place. An edited job takes precedence over BaiBai Book’s title in Cast. Clearing the field leaves it blank. A later change established in play is attributed to the story.
+
+Older chats keep their exact text on opening. When a new job is established in play, the regular profile update asks the model to remove the previous job from **Ties** and keep every relationship. If you are correcting a mixed entry by hand, put the current job in **Job or role** and leave the relationships in **Ties**.
+
 ## Alpha 33.2 · Editing Cast
 
 Edit a person in **Cast** to set a new starting point for this chat. Earlier dialogue, card refreshes and old memories cannot overwrite the edited field. New events can still change it. A return to a recently replaced description needs two later moments. BaiBai Book summaries count when their source messages all came after the edit. Existing edits from an older version are protected from the first time you open the chat in this version.
@@ -90,7 +138,7 @@ No new settings or model requests. Your saved prompt edits still take precedence
 
 **Ask for new ideas** is a small question of its own. It runs no review and changes nothing in the story, you can keep playing while it works, and if it fails the page says why.
 
-**Starting over.** Settings has three buttons for the current chat, and all of them ask first. **Reset the Cast** clears every profile, your edits there, removed people and joined names, then reads the card and the story again. People BaiBai Book remembers come back. It has an Undo. **Start the Director over** clears its reading, plans, World notes, notices and private chat, then reads the scene again. **Reset the lorebook** brings back the entries the chat started with. The Director then writes the lorebook anew from BaiBai Book’s memory and the newest reply, in one request. Without a memory it grows with the story again. The story, Experience, Genre, Cast and original lorebooks stay.
+**Starting over.** Settings has three buttons for the current chat, and all of them ask first. **Reset the Cast** clears every profile, your edits there, removed people and joined names, then reads the cards and source lorebooks again. It has an Undo. **Start the Director over** clears its reading, plans, World notes, notices and private chat, then reads the scene again. **Reset the lorebook** brings back the entries the chat started with. The Director then writes the lorebook anew from BaiBai Book’s memory and the newest reply, in one request. Without a memory it grows with the story again. The story, Experience, Genre, Cast and original lorebooks stay.
 
 ## Alpha 31 · Knowing the cast
 

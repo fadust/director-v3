@@ -37,7 +37,7 @@ const PARTS=[
     ['Before you send','Only with “Check serious consequences on Send” switched on in Settings.',[
         ['check','Checking your draft','When a draft deserves a warning.']]],
 ];
-const TOKENS={passed:'plans you passed on or dropped',offers:'how you answered earlier offers',openOffer:'an offer still waiting for your answer',stage:'how far the experience has come',people:'the part “Working from Cast”',ensemble:'cards that voice several people',pairs:'people with a tie between them'};
+const TOKENS={passed:'plans you passed on or dropped',offers:'how you answered earlier offers',openOffer:'an offer still waiting for your answer',stage:'how far the experience has come',timing:'when the selected Activity level lets an event enter',people:'the part “Working from Cast”',ensemble:'cards that voice several people',pairs:'people with a tie between them'};
 
 /** Registers a text. Returns a function that gives the version in use, with its tokens filled in. */
 export function prompt(id,text,{first='',end=''}={}) {

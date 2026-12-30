@@ -111,6 +111,18 @@ function channelList(v) {
         list.map(x=>'<article class="dv3-entry"><div class="dv3-actor-head"><h4>'+h(x.name)+'</h4><small class="dv3-muted">'+h([x.model,...use(x).map(t=>'used for '+t)].join(' · '))+'</small><button data-channel="edit" data-id="'+h(x.id)+'">Edit</button></div></article>').join('')+'</section>';
 }
 /** The Director's own instructions: a list, one part to edit, or what was sent last. */
+const levels=['','On call','Reserved','Balanced','Active','Restless'];
+const activityHint=['','Intervene when you ask. Cast and lore tracking continue.',
+    'Bring due promises, debts and consequences.',
+    'Let a flowing scene play. Bring a move when there’s an opening.',
+    'Let a grounded connection change an exchange in progress.',
+    'After you respond, another live plot can change this same exchange.'];
+function activitySlider(v) {
+    const n=v.activity??3;
+    return '<div class="dv3-activity"><label for="dv3-activity">Director activity · <strong>'+n+' · '+levels[n]+'</strong></label>'+
+        '<input type="range" min="1" max="5" step="1" value="'+n+'" id="dv3-activity" data-setting="activity" aria-valuetext="'+levels[n]+'" aria-describedby="dv3-level-hint" '+(v.generating?'disabled':'')+'>'+
+        '<small id="dv3-level-hint">'+activityHint[n]+'</small></div>';
+}
 function promptPage(v,editing,drafts) {
     const groups=v.prompts(), rows=groups.flatMap(g=>g.rows), id=editing.split(':')[1], x=rows.find(r=>r.id===id);
     const back='<button data-prompt="'+(id?'list':'close')+'">← '+(id?'All prompts':'Settings')+'</button>';
@@ -189,7 +201,7 @@ function experienceSummary(v) {
 }
 const uptakeLabel = value => ({taken:'You took it up',watched:'You watched it play out',declined:'You turned it down',ignored:'You went another way',unplayed:'The cast did not play it'}[value] ?? '');
 const ago=n=>n===0?'in the latest reply':n===1?'1 reply ago':n+' replies ago';
-const LABELS={gender:'Gender',pronouns:'Pronouns',age:'Age',species:'Race or species',look:'Appearance',core:'Core personality',voice:'Voice',ties:'Ties',change:'Changed in play',now:'For now'};
+const LABELS={gender:'Gender',pronouns:'Pronouns',age:'Age',species:'Race or species',role:'Job or role',look:'Appearance',core:'Core personality',voice:'Voice',ties:'Ties',change:'Changed in play',now:'For now'};
 const LONG=['look','core','voice','ties','change','now'];
 const bare=(p,t)=>t.startsWith(p.name+' · ')?t.slice(p.name.length+3):t;
 const READ_LABELS={want:'Wants',threads:'Storyline',owed:'Still unsettled'};
@@ -225,9 +237,10 @@ function actorCard(p,v,reveal,editing,open) {
     if (editing===p.name) return '<article class="dv3-actor" data-actor="'+h(p.name)+'"><div class="dv3-actor-head dv3-stuck"><h3>'+h(p.name)+'</h3><small class="dv3-muted">Saved as you go</small><button data-person="remove">Remove</button><button class="dv3-primary" data-actor-done>Done</button></div><div class="dv3-fields">'+
         Object.entries(LABELS).map(([f,label])=>{
             if (p.profile?.[f]?.by==='guess') label+=' · Guess';
+            if (f==='role') return '<label>'+label+'<input data-actor-field="role" maxlength="'+OWN.role+'" placeholder="Harbour pilot" value="'+h(get(f))+'"></label>';
             if (!LONG.includes(f)) return '<label>'+label+'<input list="dv3-list-'+f+'" data-actor-field="'+f+'" maxlength="'+OWN[f]+'" value="'+h(get(f))+'"></label>';
             const groups=Object.entries(additions(f,p.others)??{});
-            return '<div class="dv3-pick"><label>'+label+'<textarea rows="'+Math.max(2,Math.min(8,Math.ceil(get(f).length/38)))+'" '+(f==='ties'?'placeholder="Agnes’s younger sister. Tomas’s bodyguard." ':'')+'data-actor-field="'+f+'" maxlength="'+OWN[f]+'">'+h(get(f))+'</textarea></label>'+
+            return '<div class="dv3-pick"><label>'+label+'<textarea rows="'+Math.max(2,Math.min(8,Math.ceil(get(f).length/38)))+'" '+(f==='ties'?'placeholder="Agnes’s younger sister. Tomas’s friend." ':'')+'data-actor-field="'+f+'" maxlength="'+OWN[f]+'">'+h(get(f))+'</textarea></label>'+
                 (groups.length?'<select data-actor-add="'+f+'" aria-label="Add to '+label+'"><option value="">+ Add</option>'+groups.map(([g,list])=>'<optgroup label="'+h(g)+'">'+list.map(w=>'<option value="'+h(w)+'">'+h(f==='ties'?w.slice(g.length+1).replace(/^s? /,'').replace(/\.$/,''):w.replace(/\.$/,''))+'</option>').join('')+'</optgroup>').join('')+'</select>':'')+'</div>';
         }).join('')+
         '</div>'+knownFields(p)+readingFields(p,v,reveal)+
@@ -244,7 +257,7 @@ function actorCard(p,v,reveal,editing,open) {
             (e.by==='guess'?'<small class="dv3-muted"> · Guess</small> <button data-actor-keep="'+h(f)+'" data-value="'+h(e.value)+'">Keep</button>':'')+
             (e.by==='story'?'<br><small class="dv3-muted">'+(e.memory?'BaiBai Book’s memory':'Message '+h(e.message))+' · “'+h(e.proof)+'” <button data-actor-undo="'+h(e.id)+'">Undo</button></small>':'')+'</p>';
     };
-    const identity=[p.group==='story'?get('role'):'',get('gender')||'Gender not stated',get('pronouns'),p.profile?.age?.by==='guess'?'':get('age'),get('species')||'Human'].filter(Boolean).map(h).join(' · ');
+    const identity=[get('gender')||'Gender not stated',get('pronouns'),p.profile?.age?.by==='guess'?'':get('age'),get('species')||'Human'].filter(Boolean).map(h).join(' · ');
     // Identity shares one line, so a change from the story shows its reason below it.
     const learned=['gender','pronouns','age','species'].filter(f=>['story','guess'].includes(p.profile?.[f]?.by)&&get(f)).map(row).join('');
     const uptake=uptakeLabel(p.direction?.uptake);
@@ -257,7 +270,7 @@ function actorCard(p,v,reveal,editing,open) {
         (known?'<p class="dv3-muted">'+identity+'</p>'+learned:'<p class="dv3-muted">No profile yet. Press Edit to write one, or Refresh profiles to read it from the story.</p>')+
         (differ.length?'<p class="dv3-error">Lorebook differs · '+differ.map(h).join(', ')+' <button data-tab="Feedback">Compare</button></p>':'')+
         (p.doing?'<p class="dv3-doing">'+h(p.doing)+'</p>':'')+
-        ['look','core','voice','ties','change','now','lately'].map(row).join('')+knownRows(p)+
+        ['role','look','core','voice','ties','change','now','lately'].map(row).join('')+knownRows(p)+
         (reveal?'<div class="dv3-motive"><p><strong>Wants</strong> · '+(p.want?h(p.want)+(p.held>=12?' <small class="dv3-muted">· unchanged for '+p.held+' replies</small>':''):'No motive recorded yet')+'</p>'+
             (p.before?'<p class="dv3-muted">Before · '+h(p.before)+(p.want&&p.held!==undefined?' · changed '+(p.held?ago(p.held):'just now'):'')+'</p>':'')+
             (p.threads?.length?'<p><strong>Storyline</strong> · '+p.threads.map(h).join(' · ')+'</p>':'')+
@@ -294,6 +307,19 @@ function actorPanel(v,reveal,editing,opened) {
         (v.gone?.length?'<details class="dv3-log"><summary>Removed · '+v.gone.length+'</summary>'+v.gone.map(n=>'<div class="dv3-line"><span>'+h(n)+'</span><button data-person="back" data-name="'+h(n)+'">Bring back</button></div>').join('')+'</details>':'')+(reveal?cardNotes(v,editing):'');
 }
 const room=text=>text.length.toLocaleString('en')+' of '+EXPERIENCE_MAX.toLocaleString('en')+' characters';
+function hiddenEditor(v,draft) {
+    const info=v.hidden?.(), locked=v.generating||v.watching?'disabled':'';
+    const state=info?.shown?'Revealed in play':info?.ready?'Queued for the next eligible reply':info?.sent!==undefined?'Sent · no reveal confirmed':info?'Waiting':'Optional';
+    return '<button data-back-scene>← Scene</button><h2>Hidden truth · '+state+'</h2>'+
+        '<p>The Director can leave traces that matter now. The surface holds until your experience has played out, you uncover the truth from a trace, or you choose Reveal now. Only a played reveal counts.</p>'+
+        '<label for="dv3-hidden">Private premise for this chat</label><textarea id="dv3-hidden" rows="5" maxlength="500" placeholder="One full sentence about a fact the world has yet to discover">'+h(draft)+'</textarea>'+
+        '<small class="dv3-muted">Plain text, up to 500 characters. Stored in this chat and sent to the Director model. The writer receives it at reveal time.</small>'+
+        '<div class="dv3-actions"><button class="dv3-primary" data-hidden="save" '+locked+'>Save truth</button>'+
+        (info && !info.shown?'<button data-hidden="'+(info.ready?'cancel':'reveal')+'" '+locked+'>'+(info.ready?'Cancel reveal':'Reveal now')+'</button>':'')+
+        (info?'<button data-hidden="clear" '+locked+'>Clear truth</button>':'')+'</div>'+
+        (info?.shown?'<p>'+h(info.shown.quote)+' · '+h(info.shown.witnesses)+'</p>':'')+
+        (info?.traces.length?'<h3>Played traces</h3>'+list(info.traces):'');
+}
 function experienceEditor(v,draft) {
     const {theme,choices=[]}=v.experience||{};
     const locked=v.generating||v.watching;
@@ -325,7 +351,7 @@ export function mount(get, action) {
     const handle = q('#dv3-handle'), content = q('#dv3-content'), input = q('#dv3-chat-input');
     const drafts = new Map(), themes = new Map();
     let themeFrom = '';
-    let scope = '', view = 'Scene', reveal = false, themeDraft = '', editing = '', loreFilter = '', about = null, late = false, picking = null, moved = null;
+    let scope = '', view = 'Scene', reveal = false, themeDraft = '', secretDraft = null, editing = '', loreFilter = '', about = null, late = false, picking = null, moved = null;
     // Rows the player opened, or closed where they start open.
     const people = new Set(), entries = new Set();
     let undo=null, undoTimer, tookOut=0, switched=0;
@@ -350,7 +376,7 @@ export function mount(get, action) {
         win.style.right = 'auto';
     };
     const open = () => { win.hidden = false; launcher.hidden = true; requestAnimationFrame(fit); if (!editing && view!=='Chat') content.scrollTop=0; refresh(); };
-    const close = () => { win.hidden = true; launcher.hidden = false; fitLauncher(); };
+    const close = () => { secretDraft=null;if(view==='Truth'){view='Scene';content.replaceChildren();} win.hidden = true; launcher.hidden = false; fitLauncher(); };
     q('#dv3-minimize').onclick = close;
     q('#dv3-close').onclick = close;
     q('#dv3-refresh').onclick = () => takeOut('unstick');
@@ -480,7 +506,7 @@ export function mount(get, action) {
         const v = get(), nextScope = String(v.scope ?? '') + '\n' + String(v.persona ?? '');
         if (scope !== nextScope) {
             // An experience that was typed and not set waits for the player in its own chat.
-            themes.set(scope,{draft:themeDraft,from:themeFrom});
+            secretDraft=null;themes.set(scope,{draft:themeDraft,from:themeFrom});
             ({draft:themeDraft,from:themeFrom}=themes.get(nextScope)??{draft:'',from:''});
             drafts.set(scope, input.value); scope = nextScope; input.value = drafts.get(scope) ?? ''; grow(); view = 'Scene'; editing = ''; loreFilter = ''; about = null; people.clear();entries.clear();undo=null;q('#dv3-undo').hidden=true;
         }
@@ -502,13 +528,14 @@ export function mount(get, action) {
         }
         const tabs = ['Scene','Cast','Lorebook','Plans','Feedback','Chat'];
         q('#dv3-tabs').innerHTML = tabs.map(t => '<button data-tab="'+t+'" aria-pressed="'+(view===t)+'">'+t+(t==='Feedback'&&v.items.length?' · '+v.items.length:'')+'</button>').join('')+
-            (['Scene','Settings','Experience'].includes(view)?'':'<button id="dv3-reveal" aria-pressed="'+reveal+'" title="Only for this tab">'+(reveal?'Hide spoilers':'Show spoilers')+'</button>');
+            (['Scene','Settings','Experience','Truth'].includes(view)?'':'<button id="dv3-reveal" aria-pressed="'+reveal+'" title="Only for this tab">'+(reveal?'Hide spoilers':'Show spoilers')+'</button>');
         q('#dv3-guidance').innerHTML = v.guidance ? '<span>Guidance · '+(v.guidancePrivate && !bared().has('Chat')?'Hidden with spoilers':h(v.guidance.replace(/\n/g,' · ')))+'</span> <button data-command="withdraw">Withdraw</button>' : '';
         const s = v.state || {}, waiting = '<p class="dv3-muted">'+(!v.enabled?'Say what you want from this story, or leave both open. Then turn the Director on.':v.busy?'The Director is reading the story now.':v.played>2?'The Director has not read this scene yet. It does so when you write your next line, or right away with Review now.':'The Director reads along from your first line. Review now lets it think ahead at once.')+'</p>';
         const status = '<div class="dv3-status"><span class="dv3-dot '+(v.busy?'busy':v.enabled?'on':'')+'"></span>'+h(v.status || (v.enabled ? 'Ready' : 'Off'))+'</div>', problem = v.error ? '<p class="dv3-error" role="alert">'+h(v.error)+(v.canRetry?' <button data-command="retry">Try again</button>':'')+' <button data-command="dismiss">Dismiss</button></p>' : '';
         const sceneButtons='<div class="dv3-actions">'+(v.enabled?'<button '+(!v.state||(!v.current&&v.due)?'class="dv3-primary" ':'')+'data-command="prepare" title="Reads the scene and plans ahead. It also happens by itself as you play" '+(v.busy || v.paused?'disabled':'')+'>Review now</button> <button data-command="pause" title="'+(v.paused?'Reviews and updates go on':'No reviews, updates or cues until you resume. You can still ask the Director')+'">'+(v.paused?'Resume':'Pause')+'</button> ':'')+(v.enabled?'<button data-command="enable" title="No Director requests in this chat. Its lorebook and Cast stay in use">Turn off</button>':v.state?'<button class="dv3-primary" data-command="enable">Turn on</button>':'')+(v.reviewing?' <button data-command="skip">Skip review</button>':'')+(v.consulting?' <button data-command="cancel">Cancel chat</button>':'')+'</div>';
         let html = '';
-        if (view === 'Experience') html = experienceEditor(v,themeDraft);
+        if (view === 'Truth') html=hiddenEditor(v,secretDraft);
+        else if (view === 'Experience') html = experienceEditor(v,themeDraft);
         // What is going on comes first, what was chosen beforehand after it. Before the start it is the other way round.
         if (view === 'Scene') html = '<div class="dv3-top">'+status+sceneButtons+'</div>'+(v.error?problem:'')+'<h2>'+(s.theme ? h(s.theme) : v.enabled?'Your story':'Choose your story')+'</h2>'+(s.question?'<p class="dv3-question">'+h(s.question)+'</p>':'')+(s.scene?'<p>'+(v.current?'':'<span class="dv3-muted">Last scene read · </span>')+h(s.scene)+'</p>':waiting)+(v.last?'<p class="dv3-muted">'+h(v.last)+'</p>':'');
         if (view==='Cast')html=actorPanel(v,reveal,editing,people);
@@ -521,7 +548,8 @@ export function mount(get, action) {
             if (!v.state) html+='<p>None yet. They come with the Director’s first reading of the story.</p>';
             else if (!reveal) html+='<p>'+(plans.length?'The Director holds '+plans.length+(plans.length===1?' plan':' plans'):'The Director holds no plan right now')+(thread?', and something goes on in the background':'')+'.</p><button class="dv3-primary" data-reveal>Show spoilers</button>';
             else {
-                html+='<p class="dv3-muted">Possibilities, not promises. They change as you play. Change or drop what you do not want.</p>'+(plans.length?plans.map(p=>'<article><div class="dv3-actor-head"><h3>'+h(p.title)+'</h3>'+turn(p.title)+drop('plan',p.title)+'</div><p>'+h(p.opening)+'</p>'+(p.release?'<p class="dv3-muted">'+h(p.release)+'</p>':'')+(p.basis?'<details><summary>Why this fits</summary><p>'+h(p.basis)+'</p></details>':'')+'</article>').join(''):'<p>No plan right now.</p>');
+                if (s.journey) html+='<h3>The long view · '+h(s.journey.way??0)+' of 10</h3><p>'+h(s.journey.now)+'</p>'+(s.journey.next?'<p class="dv3-muted">'+(/^open\.?$/i.test(s.journey.next)?'The next step is open.':'Already unfolding · '+h(s.journey.next))+'</p>':'');
+                html+='<p class="dv3-muted">Plans change as you play. You can redirect or drop any of them.</p>'+(plans.length?plans.map(p=>'<article><div class="dv3-actor-head"><h3>'+h(p.title)+'</h3>'+turn(p.title)+drop('plan',p.title)+'</div>'+(p.plot?'<p><strong>Plot</strong> · '+h(p.plot)+'</p>':'')+'<p>'+(p.plot?'<strong>Plan</strong> · ':'')+h(p.opening)+'</p>'+(p.release?'<p class="dv3-muted">'+(p.plot?'What could change · ':'')+h(p.release)+'</p>':'')+(p.basis?'<details><summary>Why this fits</summary><p>'+h(p.basis)+'</p></details>':'')+'</article>').join(''):'<p>No plan right now.</p>');
                 if (thread) html+='<article><small class="dv3-muted">In the background</small><div class="dv3-actor-head"><h3>'+h(thread.thread)+'</h3>'+turn(thread.thread)+drop('thread',thread.thread)+'</div>'+(thread.now?'<p>'+h(thread.now)+'</p>':'')+(thread.unseen?'<p><strong>Unseen</strong> · '+h(thread.unseen)+'</p>':'')+(thread.next?'<p><strong>Could come next</strong> · '+h(thread.next)+'</p>':'')+'</article>';
                 const can=v.current&&v.enabled&&!v.paused&&!v.busy;
                 if (editing==='cue'&&can) html+='<article class="dv3-form"><h3>Next story move</h3><label>What should happen in the next reply<textarea rows="3" data-cue-text maxlength="400">'+h(s.cue||'')+'</textarea></label><div class="dv3-actions"><button class="dv3-primary" data-cue="save">Use this</button> <button data-cue="close">Cancel</button></div></article>';
@@ -531,14 +559,14 @@ export function mount(get, action) {
                 html+=(s.cue&&editing!=='cue'?'<p>'+h(s.cue)+'</p>'+(s.move?.because?'<p class="dv3-muted">Grows from · '+h(s.move.because)+'</p>':'')+(s.move?.evidence?'<p class="dv3-muted">Evidence · '+h(s.move.evidence)+'</p>':'')+(s.move?.changes?'<p class="dv3-muted">Would change · '+h(s.move.changes)+'</p>':''):'')+(s.reason?'<p class="dv3-muted">Why · '+h(s.reason)+'</p>':'')+
                     (v.current && s.watch?'<h3>Reserved for Watch</h3><p>'+h(s.watch.cue)+'</p>':'')+
                     (s.owed?.length?'<h3>Not forgotten</h3>'+s.owed.map(t=>'<div class="dv3-line"><span>'+h(t)+'</span>'+drop('owed',t)+'</div>').join(''):'')+
-                    (s.journey?'<h3>The long view · '+h(s.journey.way??0)+' of 10</h3><p>'+h(s.journey.now)+'</p>'+(s.journey.next?'<p class="dv3-muted">Next · '+h(s.journey.next)+'</p>':''):'')+
+                    // Each plot and its plan are shown together above.
                     (s.spine?'<h3>Behind the story</h3><p>'+h(s.spine.truth)+'</p>'+(s.spine.believed?'<p class="dv3-muted">What people believe · '+h(s.spine.believed)+'</p>':'')+(s.spine.proof?.length?'<p class="dv3-muted">What could show it</p>'+list(s.spine.proof):''):'')+
                     (s.offstage?.length?'<h3>Offstage</h3>'+list(s.offstage):'')+
                     (s.movement?'<h3>What changed last</h3><p>'+h(s.movement)+'</p>':'')+backgroundReading(s.background)+castDirection(s.approach);
             }
             if (seen.length || (reveal && loose?.length)) html+='<details class="dv3-log"><summary>What it took from the story</summary>'+seen.map(([from,line])=>'<p><small class="dv3-muted">'+h(from)+'</small><br>'+h(line)+'</p>').join('')+(reveal&&loose?.length?'<h3>Not found word for word</h3>'+list(loose):'')+'</details>';
         }
-        if (view === 'Chat') html = '<h2>Private conversation</h2>'+((v.messages||[]).map((m,i)=>'<article>'+(m.private&&!reveal?'<p class="dv3-muted">Private conversation hidden.</p>':'<div class="dv3-actor-head"><h3>You</h3><button data-unsay="'+h(m.id)+'">Delete</button></div><p>'+h(m.user)+'</p><h3>Director</h3><p>'+h(m.answer)+'</p>'+(m.entries?proposals(m,i,v,reveal):m.applied?'<p class="dv3-muted">Applied · '+h(m.action==='essentials'?'the essentials, see Lorebook':m.idea||'guidance cleared')+'</p>':m.idea||m.action==='withdraw'||m.action==='essentials'?(m.idea?'<div class="dv3-suggestion"><label for="dv3-idea-'+i+'">Suggestion</label><textarea id="dv3-idea-'+i+'" rows="2" maxlength="'+(m.action==='experience'?EXPERIENCE_MAX:m.action==='genre'?GENRE_MAX:GUIDE_MAX)+'">'+h(m.idea)+'</textarea></div>':'')+'<button data-adopt="'+i+'">'+(APPLY[m.action]||'Use as guidance')+'</button>':''))+'</article>').join('')||'<p>Talk about anything: how the run went, why someone did something, a plan for tonight, how the Director reads your experience. Talking changes nothing. A suggestion only counts once you apply it. You can also ask for lorebook entries here.</p>')+
+        if (view === 'Chat') html = '<h2>Private conversation</h2>'+(v.consulting?'<button data-command="cancel">Cancel chat</button>':'')+((v.messages||[]).map((m,i)=>'<article>'+(m.private&&!reveal?'<p class="dv3-muted">Private conversation hidden.</p>':'<div class="dv3-actor-head"><h3>You</h3><button data-unsay="'+h(m.id)+'">Delete</button></div><p>'+h(m.user)+'</p><h3>Director</h3><p>'+h(m.answer)+'</p>'+(m.entries?proposals(m,i,v,reveal):m.applied?'<p class="dv3-muted">Applied · '+h(m.action==='essentials'?'the essentials, see Lorebook':m.idea||'guidance cleared')+'</p>':m.idea||m.action==='withdraw'||m.action==='essentials'?(m.idea?'<div class="dv3-suggestion"><label for="dv3-idea-'+i+'">Suggestion</label><textarea id="dv3-idea-'+i+'" rows="2" maxlength="'+(m.action==='experience'?EXPERIENCE_MAX:m.action==='genre'?GENRE_MAX:GUIDE_MAX)+'">'+h(m.idea)+'</textarea></div>':'')+'<button data-adopt="'+i+'">'+(APPLY[m.action]||'Use as guidance')+'</button>':''))+'</article>').join('')||'<p>Talk about anything: how the run went, why someone did something, a plan for tonight, how the Director reads your experience. Talking changes nothing. A suggestion only counts once you apply it. You can also ask for lorebook entries here.</p>')+
             (v.tastes.length?'<details><summary>What the Director knows you like · '+v.tastes.length+'</summary>'+v.tastes.map(t=>'<p>'+h(t)+' <button data-forget="'+h(t)+'">Forget</button></p>').join('')+'</details>':'')+(about?'<p class="dv3-muted dv3-about">About · '+h(about.title)+' <button data-about-clear>Clear</button></p>':'');
         if (view === 'Settings') html = '<h2>Settings</h2><label for="dv3-profile">Director connection</label><select id="dv3-profile">'+connections(v,v.profile,'Current SillyTavern connection')+'</select>'+
             '<p class="dv3-muted">Plans the story and answers your private questions. Check its model and billing before turning on.</p>'+
@@ -557,16 +585,34 @@ export function mount(get, action) {
                 }
                 html+='<div class="dv3-watch"><button data-command="watch" '+(v.busy||v.watching?'disabled':'')+'>'+(v.watching?'Watching…':'Watch next beat')+'</button><span>Let the cast act without a message from you. '+(v.group?'One group round.':'One reply.')+'</span></div>';
             }
-            if(v.available) html+=(v.enabled?'<h3>What you want from it</h3>':'')+experienceSummary(v)+genreField(v);
+            if(v.available) html+=activitySlider(v)+(v.enabled?'<h3>What you want from it</h3>':'')+experienceSummary(v)+genreField(v)+'<button data-hidden="open">Hidden truth · spoilers</button>';
             if(!v.available) html=status+'<h2>Choose a story</h2><p>Open a character or group and choose a persona. The card supplies the setting and cast.</p>';
             // The last step comes last.
             else if (!v.enabled && !v.state) html+='<label for="dv3-profile">Director connection</label><select id="dv3-profile">'+connections(v,v.profile,'Current SillyTavern connection')+'</select><p class="dv3-muted">The model that plans the story. It can differ from the one that writes it.</p><div class="dv3-watch"><button class="dv3-primary" data-command="enable">Turn on</button><span>The Director reads the card and the scene, in a few requests over this connection. Its plans are saved in this chat and travel with it when you export it.</span></div>';
             else html+='<p class="dv3-muted">BaiBai Book · '+h(v.book)+'</p>';
-            if(v.available && v.history?.length) html+='<button class="dv3-history-toggle">Story timeline · '+v.history.length+(v.history.length===1?' reading':' readings')+'</button>';
+            if(v.available && (v.played||v.history?.length)) html+='<button class="dv3-history-toggle">Story timeline</button>';
         }
         if(view==='Timeline') {
             html='<button data-back-scene>← Scene</button><h2>Story timeline</h2><p class="dv3-muted">This persona · current branch · latest first</p>';
-            for(const point of v.history) {
+            const chapters=v.chapters?.()??[];
+            for(const [i,chapter] of chapters.entries()) {
+                const {first,last,time,theme,rows}=chapter;
+                const title=(reveal&&theme)||rows.find(r=>r.text&&r.speaker!=='You')?.text.slice(0,68)||rows[0].text.slice(0,68)||'Missing passage';
+                html+='<details class="dv3-reading" data-chapter="'+first+'"'+(i||content.dataset.view===view?'':' open')+'><summary>Chapter '+(chapters.length-i)+' · '+h(title)+'</summary>'+
+                    '<p class="dv3-muted">Messages '+(first+1)+'–'+(last+1)+(time&&title!==time?' · '+h(time):'')+'</p>';
+                for(const r of rows) {
+                    const result=uptakeLabel(r.uptake);
+                    html+='<p><small>'+h(r.speaker)+' · '+(r.index+1)+'</small><br>'+h(r.text||'No playable text available here.').replace(/\n+/g,'<br>')+'</p>';
+                    if(r.sent) html+='<p class="dv3-muted">Cue sent · '+(result||'Uptake unconfirmed')+'</p>';
+                    if(reveal&&r.cue) html+='<p><strong>Direction sent</strong> · '+h(r.cue)+'</p>';
+                    if(reveal&&r.secret) html+='<p>'+ (r.secret.kind==='shown'?'Revealed to '+h(r.secret.witnesses):'Trace')+' · '+h(r.secret.quote)+'</p>';
+                    if(reveal&&r.change) html+='<p><strong>Director’s reading</strong> · '+h(r.change)+'</p>';
+                }
+                html+='</details>';
+            }
+            if(!chapters.length) html+='<p>No played messages here yet.</p>';
+            if(reveal && v.history.length) html+='<h3>Recent Director readings</h3>';
+            if(reveal) for(const point of v.history) {
                 const receipt=point.sent?(point.shared?'Shared · Cue sent':point.mode==='watch'?'Watch · Cue sent':point.approach==='initiative'?'Character initiative · Cue sent':'Cue reached the prompt'):point.reserved?'Watch only · unsent':point.cue?(point.approach==='initiative'&&!point.shared?'Character initiative · Unsent':'Proposed only'):'No cue';
                 html+='<article class="dv3-reading"><small>Message '+point.index+' · '+receipt+'</small><h3>'+h(point.theme)+'</h3><p class="dv3-question">'+h(point.question)+'</p><p>'+h(point.scene)+'</p>';
                 if(uptakeLabel(point.uptake)) html+='<p class="dv3-muted">'+uptakeLabel(point.uptake)+'</p>';
@@ -581,7 +627,7 @@ export function mount(get, action) {
                 if(reveal && point.reason) html+='<p class="dv3-muted">'+h(point.reason)+'</p>';
                 html+='</article>';
             }
-            if(!v.history.length) html+='<p>The first review starts the timeline.</p>';
+
         }
         if(view==='Settings') html+='<label for="dv3-background">Background connection</label><select id="dv3-background">'+connections(v,v.background,'Same as the Director')+'</select><p class="dv3-muted">Updates the lorebook, reads cards, keeps profiles and compares them. Your replies never wait for it. A small, fast model is enough.</p>';
         if(view==='Settings') html+=channelList(v);
@@ -629,7 +675,7 @@ export function mount(get, action) {
     // The window is drawn anew whenever something changes, also in the background. What the
     // player has open, is typing or stands on is found again by its name and its place.
     const placed=el=>JSON.stringify([el.tagName,el.id,Object.entries(el.dataset).filter(([k])=>k!=='on'),
-        Object.entries(el.closest('[data-entry],[data-actor],[data-notice],[data-card-note],[data-proposal]')?.dataset??{}),el.tagName==='DETAILS'?el.querySelector('summary')?.textContent.replace(/ · \d+$/,''):'']);
+        Object.entries(el.closest('[data-entry],[data-actor],[data-notice],[data-card-note],[data-proposal]')?.dataset??{}),el.tagName==='DETAILS'&&el.dataset.chapter===undefined?el.querySelector('summary')?.textContent.replace(/ · \d+$/,''):'']);
     const TYPED='textarea,input:not([type=checkbox]):not([type=search])', SAVED='#dv3-genre,[data-actor-field],[data-known-field],[data-reading-field],[data-note-field],#dv3-experience,#dv3-budget';
     const settled=new WeakSet();
     content.addEventListener('keydown',e=>{
@@ -664,7 +710,15 @@ export function mount(get, action) {
         else picking=null;
     });
     content.addEventListener('focusout',()=>{picking=null;if (late) setTimeout(()=>{if (late) refresh();},0);});
-    content.addEventListener('input',e=>settled.delete(e.target));
+    content.addEventListener('input',e=>{
+        settled.delete(e.target);
+        if(e.target.id==='dv3-activity'){
+            const n=e.target.value;
+            e.target.setAttribute('aria-valuetext',levels[n]);
+            q('.dv3-activity strong').textContent=n+' · '+levels[n];
+            q('#dv3-level-hint').textContent=activityHint[n];
+        }
+    });
     // A form with a Save button keeps what was typed when the player looks at another tab
     // or chat. Only in memory, and gone with Save, Cancel or Escape.
     const formDrafts=new Map(), FIELD=/^data-(?:ch|entry-(?:title|text|keys|level))$/;
@@ -756,7 +810,7 @@ export function mount(get, action) {
         if(target.dataset.over) {
             const lore=target.dataset.over==='lorebook';
             if(target.dataset.over==='cast') {
-                if(window.confirm('Reset the Cast of this chat?\n\nProfiles, your own edits, removed people and joined names are cleared. The Director then reads the card again and whoever the story has met. People BaiBai Book still remembers come back.\n\nYour story, plans and lorebook stay. You can undo this for 15 seconds.')) {editing='';view='Cast';void takeOut('startOver','cast');}
+                if(window.confirm('Reset the Cast of this chat?\n\nProfiles, your own edits, removed people and joined names are cleared. The Director restores people from the original cards and lorebooks. Others can return when they take part in new play.\n\nYour story, plans and lorebook stay. You can undo this for 15 seconds.')) {editing='';view='Cast';void takeOut('startOver','cast');}
                 return;
             }
             if(window.confirm(lore?
@@ -850,6 +904,17 @@ export function mount(get, action) {
             input.value=s?.heading?'You think I am heading for "'+s.heading.to+'". Correct that. ':'You read my play as "'+(s?.guest||'')+'". Correct that. ';
             input.dispatchEvent(new Event('input'));input.focus();return;
         }
+        if(target.dataset.hidden){
+            const cmd=target.dataset.hidden, info=get().hidden?.();
+            if(cmd==='open'){secretDraft??=info?.text||'';view='Truth';refresh();q('#dv3-hidden')?.focus();return;}
+            if(get().generating||get().watching)return;
+            const text=secretDraft.trim();
+            if(cmd==='save' && (!text || /[<>{}]/.test(text))){q('#dv3-hidden').setCustomValidity('Enter a plain fact without tags or braces.');q('#dv3-hidden').reportValidity();return;}
+            if(cmd==='reveal' && text!==info?.text){q('#dv3-hidden').setCustomValidity('Save your edits before revealing.');q('#dv3-hidden').reportValidity();return;}
+            if(cmd==='reveal' && !window.confirm('Give this fact to the writer on the next eligible reply?'))return;
+            if(cmd==='clear'&&!window.confirm('Clear this private premise? Events already played remain in the story.'))return;
+            view='Scene';secretDraft=null;invoke('hidden',cmd==='save'?{text}:cmd);refresh();return;
+        }
         if (target.dataset.experience) {
             const command=target.dataset.experience;
             if(command==='ideas'){invoke('themes');return;}
@@ -858,7 +923,7 @@ export function mount(get, action) {
                 const theme=get().experience?.theme||'';
                 if(!themeDraft.trim()||themeDraft===themeFrom)themeDraft=theme;
                 themeFrom=theme;
-                view='Experience';refresh();return;
+                view='Experience';refresh();q('#dv3-experience')?.focus();return;
             }
             if(command==='save'||command==='clear'){
                 // The page may be older than the reply that is being written. The draft stays.
@@ -879,8 +944,13 @@ export function mount(get, action) {
         if(target.matches('[data-actor-done]')) {tookOut=Date.now();editing='';refresh();return;}
         if(target.dataset.actorKeep) {invoke('amend',{name:target.closest('[data-actor]').dataset.actor,field:target.dataset.actorKeep,value:target.dataset.value});return;}
         if(target.dataset.actorUndo) {invoke('undoProfile',target.dataset.actorUndo);return;}
-        if(target.matches('.dv3-history-toggle')) {view='Timeline';refresh();return;}
-        if(target.matches('[data-back-scene]')) {view='Scene';refresh();return;}
+        if(target.matches('.dv3-history-toggle')) {view='Timeline';refresh();q('[data-back-scene]')?.focus();return;}
+        if(target.matches('[data-back-scene]')) {
+            const from=view;
+            view='Scene';refresh();
+            q(from==='Truth'?'[data-hidden="open"]':from==='Experience'?'[data-experience="open"]':'.dv3-history-toggle')?.focus();
+            return;
+        }
         if (target.id==='dv3-reset') {win.removeAttribute('style');preferred=null;launcher.removeAttribute('style');localSet(launcherKey,{});fit();saveWindow();}
         if (target.id === 'dv3-reveal' || target.dataset.reveal!==undefined) { const on=bared(); on.has(view)?on.delete(view):on.add(view); refresh(); return; }
         if (target.dataset.about!==undefined) {
@@ -909,6 +979,7 @@ export function mount(get, action) {
             loreFilter=e.target.value;const at=e.target.selectionStart;refresh();
             const box=q('#dv3-lore-filter');box?.focus();box?.setSelectionRange(at,at);return;
         }
+        if(e.target.id==='dv3-hidden'){secretDraft=e.target.value;e.target.setCustomValidity('');return;}
         if(e.target.id!=='dv3-experience')return;
         themeDraft=e.target.value;
         q('[data-experience-count]').textContent=room(themeDraft);

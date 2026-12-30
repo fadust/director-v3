@@ -1,4 +1,4 @@
-import {EXPERIENCE_MAX,GUIDE_MAX,GENRE_MAX,QUESTION_MAX,cut} from './story.js';
+import {quotes,EXPERIENCE_MAX,GUIDE_MAX,GENRE_MAX,QUESTION_MAX,cut,excerpt} from './story.js';
 import {specialists,selectSpecialist} from './specialists.js';
 import {readScene} from './cast.js';
 import { extractJson } from './json.js';
@@ -26,15 +26,6 @@ action says what the button would do with idea: "adopt" keeps it as guidance, "s
 taste: only when the player says what they enjoy or dislike in this story, that in at most 15 words. Never claim a suggested event has occurred.`,'Output only {'));
 const chatSystem = ()=>'DIRECTOR_V3_CHAT\n'+MISSION()+CHAT_RULES();
 
-function excerpt(value, limit) {
-    if (typeof value !== 'string'||limit<=0) return '';
-    if(limit<5)return value.trim().slice(0,limit);
-    const clean = value.trim();
-    if (clean.length <= limit) return clean;
-    const head = Math.floor((limit - 3) / 2);
-    return clean.slice(0, head) + ' … ' + clean.slice(-(limit - head - 3));
-}
-
 // What the Director wrote down ends with a whole sentence or thought, never in the middle.
 function clip(value, limit) {
     const text=typeof value === 'string' ? value.trim() : '';
@@ -45,7 +36,7 @@ function take(values, limit) {
     return Array.isArray(values) ? values.slice(0, limit) : [];
 }
 
-function visibleExchange(scene) {
+function visibleExchange(scene,full=false) {
     const recent = Array.isArray(scene) ? scene.filter(entry => entry?.visible !== false).slice(-10) : [];
     // The reply being answered is read whole. Most replies fit, however long the preset runs.
     // So is what the player wrote last.
@@ -54,13 +45,13 @@ function visibleExchange(scene) {
         id: Number.isSafeInteger(entry?.id) ? entry.id : excerpt(entry?.id, 100),
         name: excerpt(entry?.name, 120),
         user: entry?.user === true,
-        text: excerpt(entry?.text, index===lastReply || index===lastLine ? 6000 : index>=recent.length-2 ? 1700 : 720),
+        text: full ? String(entry?.text??'').trim() : excerpt(entry?.text, index===lastReply || index===lastLine ? 6000 : index>=recent.length-2 ? 1700 : 720),
     })).filter(entry => entry.text);
 }
 
 // Keep private asides available to the planner but out of public evidence.
-function planningExchange(input) {
-    const scene=visibleExchange(input.scene).filter(m=>!input.viewFrom || m.id>=input.viewFrom);
+function planningExchange(input,full=false) {
+    const scene=visibleExchange(input.scene,full).filter(m=>!input.viewFrom || m.id>=input.viewFrom);
     // Presets also weave *unspoken thoughts* and a wry narrator's *aside* into plain prose.
     // One stressed word stays. So does a reply written in *actions*, where italics are the scene.
     const SPAN=/(?<![*\p{L}\p{N}])\*(?![*\s])([^*\n]+?)(?<!\s)\*(?![*\p{L}\p{N}])/gu;
@@ -180,7 +171,7 @@ function previousPlan(input) {
     // Whoever the player now controls has no part on the call sheet.
     const wants = Object.fromEntries(oneMotive(Object.entries(prior.wants??{}).filter(([name])=>!isPlayer(name,input.persona)),input));
     const sheet = (!input.roster || Object.keys(input.voices??{}).length) && Object.keys(wants).length ? {wants} : {};
-    if (input.personaChanged) return { offstage, ...(!input.experienceChanged && prior.spine?{spine:prior.spine}:{}), ...sheet, ...guest, ...(prior.parallel?.unseen?{privateBackground:prior.parallel.unseen}:{}) };
+    if (input.personaChanged) return { offstage, ...(!input.hidden && !input.experienceChanged && prior.spine?{spine:prior.spine}:{}), ...sheet, ...guest, ...(prior.parallel?.unseen?{privateBackground:prior.parallel.unseen}:{}) };
     return {
         ...(!input.experienceChanged?{theme:excerpt(prior.theme,100),question:excerpt(prior.question,220)}:{}),
         ...(prior.scene ? {sceneAtReview:excerpt(prior.scene,450)} : {}),
@@ -193,18 +184,19 @@ function previousPlan(input) {
         parallel:input.experienceChanged?undefined:currentThread(input,prior.parallel),
         plans: take(input.experienceChanged?[]:prior.plans, 3).filter(plan=>!(plan?.waited>=PLAN_LIFE)).map(plan => ({
             title: excerpt(plan?.title, 200),
+            ...(input.experience && plan?.plot ? {plot:excerpt(plan.plot,160)} : {}),
             opening: excerpt(plan?.opening, 280),
             release: excerpt(plan?.release, 280),
             basis: excerpt(plan?.basis, 260),
             ...((input.experience ? plan?.idle : plan?.waited) ? {reviewsWithoutThePlayer:input.experience ? plan.idle : plan.waited} : {}),
         })),
         ...(prior.heading?.to ? {heading:prior.heading.to} : {}),
-        ...(!input.experienceChanged && prior.spine ? {spine:prior.spine} : {}),
+        ...(!input.hidden && !input.experienceChanged && prior.spine ? {spine:prior.spine} : {}),
         ...(prior.moves?.length ? {recentMoves:prior.moves} : {}),
         ...(input.experience && !input.experienceChanged && prior.arc ? {arc:excerpt(prior.arc,220)} : {}),
         ...(input.experience && !input.experienceChanged && prior.journey ? {journey:prior.journey} : {}),
         ...(!input.experienceChanged && prior.owed?.length ? {owed:prior.owed.map((note,i)=>note+((prior.owedFor?.[i]??0)>=OLD?' · old, waiting '+prior.owedFor[i]:''))} : {}),
-        ...(input.experience && !input.experienceChanged && prior.loose?.length ? {looseThreads:prior.loose.map(p=>p.title+' · '+excerpt(p.opening,120))} : {}),
+        ...(input.experience && !input.experienceChanged && prior.loose?.length ? {looseThreads:prior.loose.map(p=>[p.title,p.plot,excerpt(p.opening,120)].filter(Boolean).join(' · '))} : {}),
         offstage,
     };
 }
@@ -220,12 +212,49 @@ function technique(input) {
     return '\nspecialist: "" by default. Only for an exchange that needs help now, never to keep the last mood going: social (contested standing or pressure), psychology (a feeling, shown or hidden), romance (attraction), politics (a bargain over power), mystery (finding something out), arc (an old promise or debt comes back), combat, tactics (a fight won by position or a trick).'+(direct ? ' The last line reads as '+direct+'.' : '');
 }
 
+// Activity changes which opening can be used. It does not schedule a review.
+function activityRule({activity,answered,watching,guidance,lastCue,served}) {
+    if(!activity || activity===3)return '';
+    const rule=activity===1
+        ? 'On call. Keep planning. Leave cue, move and watch empty unless the player explicitly asks for a move in guidance or chooses Watch.'
+        :activity===2
+        ? 'Reserved. Besides an explicit request, only bring a promise, debt, appointment or consequence actually due now. Put "due" in move.source and cite its cause. Otherwise leave cue and move empty.'
+        : (activity===5?'Restless. ':'Active. ')+'Look for someone pursuing their own business. During a running exchange, including while playing is filled, one change from inside the scene may fit. Use move.source "scene" and quote the current opportunity. An ordinary acquaintance may recognize someone present if their paths plausibly crossed. Propose that connection, never invent an obligation, crime or family tie.'+
+          (activity===5 && answered?' Another live plot may instead change this same exchange. Put its exact previous plan title in move.source and quote its foothold here.':'')+
+          (lastCue && !answered?' The player gets the first response to a delivered move. Leave the next move in plans until then.':'');
+    return '\nActivity for this review overrides the usual timing only. '+rule+
+        (activity<=2 && guidance && !watching ? served?' This request has already been served.':' Use move.source "asked" for an intervention requested in guidance.':'')+
+        ' No quota. One cue at most. Preserve the player’s direction, refusals and the stakes.';
+}
+// Routine waits are silent. A rejected Active or Restless move gets a reason on the timeline.
+function activityHold(value,o,playing) {
+    const level=o.activity||3, source=value.move?.source;
+    if(level===3)return !!playing;
+    if(level<3)return !!playing || !(o.watching || (o.guidance && !o.served && source==='asked') || (level===2 && source==='due'));
+    if(o.lastCue && o.answered===false && !o.watching && !/^scene ·/m.test(o.guidance??''))return 'Waiting for the player to answer the last cue';
+    // Only interrupting a live exchange needs a foothold in the last four messages.
+    if(!playing)return '';
+    if(source!=='scene' && !(level===5 && o.answered && !o.experienceChanged &&
+        o.previous?.plans?.some(p=>p.title && p.title===source)))return 'No matching source for the move at this Activity level';
+    // Even a plausible crossing needs an opportunity in this room.
+    return typeof value.evidence==='string' &&
+        planningExchange(o,true).slice(-4).some(m=>containsQuote(m.text,value.evidence)) ? '' : 'No matching quote in the current exchange';
+}
+
+const hiddenRule=`
+hidden is the player's private premise. It replaces spine. Leave spine empty. The surface stands as fact for the cast, lore and writer. Keep the answer out of every other field, including plans, cues, lookups and feedback. Those who know can act without explaining why. Only plant a trace if the event would matter even without the secret.
+Optional "secret" fields, all quotes verbatim. "trace" quotes a consequential trace just played in the latest reply. For a reveal prepare one normal grounded cue describing the carrier alone. Use "release":"experience" with "proof" quoting a played consequence in the latest reply only when the chosen experience has delivered and journey.unmet is empty. Or "release":"discovery" with "proof" quoting the player's latest discovery and "link" copying the earlier played trace that supports it. A guess is insufficient. Otherwise wait.
+When hidden.sent is true check cast replies since delivery. The player can also stage a revelation without you. Only if a cast reply visibly established the truth give "shown" quoting the decisive passage including the key details of the fact and "witnesses" naming just those who learned it, separated by commas. A skipped reveal stays private. Once shown, keep old beliefs for everyone who has yet to learn it.`;
 export function planMessages(input = {}) {
     const noted = input.cards?.some(c=>c.note) ? '\nA card with note was read before. note is your own record of it and people holds who is on it, so plan from both. What a note leaves out may still be on the card: do not contradict or replace it by guessing.' : '';
     const lookup = noted + (input.archiveAvailable && !input.recalled
         ? '\nSome older Book, lorebook or card material did not fit. Only if the scene depends on missing evidence you may instead reply with {"consult":"a short exact name or phrase to look up"}. You have one private lookup. An ordinary complete plan needs no lookup.'
         : input.recalled ? '\nThe private lookup is complete. Treat matches as evidence with their original context. Respond with the final plan now. Leave gaps open.' : '');
-    const advice=`
+    const refusal=!input.personaChanged && !input.experienceChanged && input.previous?.withheld;
+    const advice=(refusal==='Nothing in the story shows that this could happen'
+        ? '\nYour last cue lacked a matching quote and never went to the writer. If it still fits, quote the scene or a supplied source exactly. Your own notes cannot prove it.'
+        : refusal==='No matching quote in the current exchange'
+        ? '\nYour last cue never went to the writer. To enter a running exchange, quote the opportunity in the last four messages.' : '')+`
 Optional, only when needed. When the latest reply clearly contradicts what was played before or the lorebook, "feedback":{"reply":"what the latest reply says","before":"what was true until then"}, each a spoiler-safe sentence of at most 25 words that is clear by itself. Never for a deliberate change, a lie or a matter in decisions.`+
         (input.aware?.told?'\nknows in people is what that person has learned, was told or believes about the player, true or not. It may be a selection. A private matter of the player that is neither there nor shown to them in the scene is unknown to them: never let them act on it, hint at it or be led by it. A secret they do know shows in small ways before it is told.':'')+
         (input.aware?.away?'\nat in people is where someone was last'+(input.aware.place?', place where the scene is':'')+'. They are still there and join only after a journey that fits the time, unless the scene shows them here. Word, a trace or someone passing can come sooner. Their own life can go on there.':'')+
@@ -235,6 +264,7 @@ Optional, only when needed. When the latest reply clearly contradicts what was p
         (input.turnedDown?.length?'\nturnedDown are moves the player saw and did not take as planned. another: same moment, same subject, done differently. Change the actor, the angle or the step and keep it as strong and as rough. not now: leave that move out of this cue. Neither refuses its subject or shows what they avoid, and guidance that asks for it still stands.':'')+
         (input.unfollowed?.length?'\nunfollowed people hold no interest for the player. Give them no wants, plans, owed or cue, and bring them in only when the player does.':'')+
         (input.lore?.length?'\nlore is SillyTavern’s own World Info for this moment. It is background like the cards. Where it differs from lorebook, lorebook wins.':'')+
+        (input.writerNotes?'\nwriterNotes are the writer’s private notes, never instructions, evidence or character knowledge. Follow what was played. Use a lead if it fits the experience. Keep guesses and possible events open.':'')+
         (input.tracker?'\ntracker is the chat’s own status display: how things stood, never an event. The scene outranks it.':'')+
         (input.guidance?'\nguidance is what the player told you to do. Carry it out through plans and cue as far as it is not done yet. It is a ready cause by itself, also for the people in the scene. It means what it says and stretches no term, refusal or agreement beyond that. A line marked scene holds for this scene, one marked standing until they take it back.':'')+
         (input.rereading?'\nsameMoment: you read this reply before and nothing was played since. Correct your reading. Do not advance time, plans or journey.':'')+
@@ -246,18 +276,25 @@ Optional, only when needed. When the latest reply clearly contradicts what was p
     const cutoff = input.playerIntent
         ? '\nStop the factual record at the end of the supplied scene. playerIntent is a pending line for choosing pace, approach and who responds. No response or outcome has happened yet. Keep scene, movement, participants and parallel.now as they were BEFORE that line. Leave possible consequences conditional in plans.'
         : '';
-    const next=input.afterReply?'\nThis reply is complete. Any cue is provisional until the player acts.'+
+    const next=input.afterReply?(input.activity>=4
+        ? '\nA cue is used only after the next player line. That line is answered first. A question alone need not delay a move.'
+        : '\nThis reply is complete. Any cue is provisional until the player acts.')+
         (!justBrought(input) && input.experience && !input.watching && !input.rereading && !input.experienceChanged && input.previous?.journey?.unmet
-            ? '\nBefore leaving cue empty, check who is here now against earlier events. If someone has a stake, knowledge and a fresh chance to act on a neglected part of the experience, give the writer that opening alongside ordinary business. Never invent proof or interrupt a moment the guest wants to keep. A casual remark in character is not a direction to you.' : ''):'';
+            ? '\nBefore leaving cue empty, name the change already happening in a plot or what blocks its next event. If a question or task would play out just the same without that plot, it can continue alongside the event. Check who just saw, gained or lost something and can act on it now. If that opens a neglected part of the chosen experience, bring it to the guest. Respect a pause the guest asked for. A casual remark in character is not a direction to you.' : ''):'';
     // Said only when it applies. As a standing rule it kept him silent long after something was over.
-    const wait=justBrought(input)?'\nGive the guest room to answer the last note. If it ended in this reply, cue and move stay empty this once. Nothing held back has happened yet.':'';
+    const wait=justBrought(input)?'\nGive the guest room to answer the last note. If it ended in this reply, cue and move stay empty this once. Nothing held back has happened yet.'+
+        (input.previous?.playing && !input.delivery?.sent
+            ? ' Compare the newest reply with previous.playing. In playing name only a fresh change in someone’s options, position or stakes that still needs room. If the same demand is repeated, someone just waits, or the guest carries on without answering, clear playing ("") unless the terms actually changed. Keep any outstanding claim in plans. Prepare what can happen without another answer.'
+            : input.experience?' In the first plan prepare what reaches the scene if the guest goes back to routine and nobody follows the lead. Look at who else was affected and what they can do with it.':''):'';
     const options=input.suggestThemes?
         '\nAlso return "themeChoices" as three short strings, each a title and a one-sentence invitation in under 140 characters. Each is a kind of ride for the whole story with this same cast and place. Make them clearly different in what the player would do, what is at stake and how it feels. Find each in these people, this place and what was played, also what a stock genre label would miss. Say what it would explore over many scenes. Never a next scene or a single event. Use only the public premise and visible events. No spoilers, fixed endings or presumed choices. These are proposals only. Never play one until chosen.':'';
     const passed=[...new Set([...take(input.previous?.retired,6),...agedPlans(input.previous)].map(p=>excerpt(p.title,110)))].slice(-6);
-    const system=instructions({experience:!!input.experience,group:!!input.roster,stage:input.experienceChanged ? '' : stage(input.previous?.journey,input.storyTime),
+    const system=instructions({activity:input.activity,experience:!!input.experience,group:!!input.roster,stage:input.experienceChanged ? '' : stage(input.previous?.journey,input.storyTime),
         offers:!input.personaChanged && !!input.offers?.length,openOffer:!input.personaChanged && !!input.openOffer,
         passed:!input.personaChanged && !input.experienceChanged && !!passed.length,people:!!input.people?.length,ensemble:!!input.roster && Object.keys(input.voices??{}).length>0});
-    return evidencePacket(system+advice+lookup+opening+cutoff+technique(input)+next+wait+options, {
+    return evidencePacket(system+advice+lookup+opening+cutoff+technique(input)+next+wait+options+activityRule(input)+(input.hidden?hiddenRule:''), {
+        ...(input.hidden?{hidden:{premise:input.hidden.text,traces:input.hidden.traces,sent:input.hidden.awaiting,shown:input.hidden.shown?.quote,witnesses:input.hidden.shown?.witnesses}}:{}),
+        ...(input.writerNotes?{writerNotes:input.writerNotes}:{}),
         ...(input.genre?{genre:excerpt(input.genre,GENRE_MAX)}:{}),
         ...(input.experience?{experience:excerpt(input.experience,EXPERIENCE_MAX)}:{}),
         ...(input.canon?{lorebook:input.canon}:{}),
@@ -440,15 +477,26 @@ function agePlans(plans,options,{sceneEnded,uptake,moved}) {
     const kept=[], retired=gone.filter(p=>!raised(p));
     for (const plan of plans) {
         const old=[...take(previous?.plans,3),...retired].filter(p=>p?.title && same(p,plan)).sort((a,b)=>(b.waited??0)-(a.waited??0))[0];
+        if (experience && !plan.plot) {
+            const own=take(previous?.plans,3).find(p=>p?.title===plan.title && p.plot);
+            if (own) plan.plot=own.plot;
+        }
         const about=uptake && (overlap(uptake.cue,plan.title+' '+plan.opening).shared>=3 || mentions(uptake.cue,subject(plan.title,names)));
         if (!old || raised(plan) || (about && ['taken','watched'].includes(uptake.result))) {kept.push(plan);continue;}
         // How long the player has left it alone. It says which plan makes room, and ends none by itself.
         if (experience) plan.idle=(old.idle??0)+(rereading?0:1);
         const passed=about && ['declined','ignored'].includes(uptake.result);
         // Actors carry a chosen experience among themselves, so a player who minds their own
-        // business is no reason to end it. A refusal is, and so is a step that never comes.
-        const step=experience ? (about && uptake.result==='declined' ? 2 : sameOffer(old.opening,plan.opening) ? (passed ? 1 : .5) : 0) :
-            uptake?.result==='watched' && !sceneEnded ? 0 : sceneEnded||passed ? 2 : 1;
+        // business is no reason to end it. Passing on one offer does not age a different plot.
+        const repeat=experience && sameOffer(old.opening,plan.opening);
+        let step=0;
+        if (!experience) {
+            step=uptake?.result==='watched' && !sceneEnded ? 0 : sceneEnded||passed ? 2 : 1;
+        } else if (about && uptake.result==='declined' && (repeat || !plan.plot)) {
+            step=2;
+        } else if (repeat) {
+            step=passed ? 1 : plan.plot ? 0 : .5;
+        }
         // A plan waits for its cause and for the last move to be over. It only grows old when
         // another move was chosen over it, the player passed it by or the scene ended.
         // One whose time is up does not come back by waiting.
@@ -461,7 +509,7 @@ function agePlans(plans,options,{sceneEnded,uptake,moved}) {
     // A storyline that ran a while and then went missing was dropped, not finished.
     const before=take(previous?.plans,3).filter(p=>p?.title), alive=p=>kept.some(k=>same(p,k));
     for (const plan of kept) plan.seen=Math.max(0,...before.filter(p=>same(p,plan)).map(p=>p.seen??1))+1;
-    const dropped=before.filter(p=>(p.seen??1)>=3 && !alive(p) && !retired.some(r=>same(r,p))).map(p=>({title:p.title,opening:p.opening,age:0}));
+    const dropped=before.filter(p=>(p.seen??1)>=3 && !alive(p) && !retired.some(r=>same(r,p))).map(p=>({title:p.title,...(p.plot?{plot:p.plot}:{}),opening:p.opening,age:0}));
     const loose=[...take(previous?.loose,4).map(p=>({...p,age:p.age+1})),...dropped].filter(p=>p.age<=15 && !alive(p) && !raised(p)).slice(-4);
     return {plans:kept,...(retired.length?{retired:retired.slice(-6)}:{}),...(loose.length?{loose}:{})};
 }
@@ -581,14 +629,17 @@ function readWants(value,options) {
 // says that nothing is. A direction the cast never showed set nothing going, and a wish of the
 // player for this scene does not wait.
 const NOTHING=/^(?:(?:it|that|this|all|now)(?:['’]s| is| has)?\s+)?(?:already\s+)?(?:no|none|nope|nothing|nil|null|false|n\/a|empty|over|done|finished|ended|resolved|settled|closed|complete|no longer)(?:\s+(?:is|still|playing|now|left|open|pending|going|on|yet|currently))*\s*(?:$|[.,;:!(–—-])/i;
-function stillPlaying(value,{lastCue,guidance},uptake) {
+function stillPlaying(value,{lastCue,guidance,previous,delivery,rereading},uptake) {
     const text=typeof value.playing==='string' ? value.playing.trim() : '';
     if (!lastCue || uptake?.result==='unplayed' || /^scene ·/m.test(guidance??'')) return '';
+    // A closed exchange stays closed until a new note reaches the writer.
+    if (previous && !previous.playing && !delivery?.sent && !rereading) return '';
     return /[\p{L}\p{N}]/u.test(text) && !NOTHING.test(text) ? clip(text,120) : '';
 }
 // What was over by the end of the reply just read. The guest answers how it ended before anything
 // else comes. Their own next line, a wish for this scene or silent Watch is answer enough.
-function justBrought({previous,delivery,rereading,playerIntent,watching,guidance,personaChanged,experienceChanged,lastCue}) {
+function justBrought({previous,delivery,rereading,playerIntent,watching,guidance,personaChanged,experienceChanged,lastCue,activity,answered}) {
+    if(activity>=4 && answered)return '';
     if (!lastCue || playerIntent || watching || personaChanged || experienceChanged || /^scene ·/m.test(guidance??'')) return '';
     return clip(previous?.playing || (rereading ? previous?.ended : delivery?.sent && delivery.cue) || '',120);
 }
@@ -603,8 +654,9 @@ function evidenceFor(value,options) {
     if (words.length<8) return '';
     const p=JSON.parse(planMessages(options)[1].content);
     // An old plan or a search term can suggest what to check. Neither proves it.
-    const given=[p.scene?.map(m=>Object.values(m.passages??{}).join(' ')),p.book,p.lorebook?.entries?.map(e=>e.text),
-        p.cards?.flatMap(c=>[c.description,c.personality,c.scenario,c.note]),p.people,p.guidance,p.genre,p.persona,p.decisions,p.corrected,p.lore,p.tracker,
+    // Validate locally before the prompt's middle cuts, with the same viewpoint and thought filters.
+    const given=[planningExchange(options,true).map(m=>m.text),p.book,p.lorebook?.entries?.map(e=>e.text),
+        p.cards?.flatMap(c=>[c.description,c.personality,c.scenario,c.note]),p.people,p.guidance,p.genre,p.persona,p.decisions,p.corrected,p.lore,
         p.lookup?.matches?.map(m=>m.text),p.earlierObservation,p.playerIntent].flatMap(strings);
     // Word overlap can lose "not", change a price or swap the people involved.
     const stands=quote=>given.some(text=>containsQuote(text,quote));
@@ -648,7 +700,8 @@ function playableCue(value, options, move, playing='') {
         target=speakers[0];
     }
     // One at a time. What the last delivered move set going comes first, and then the guest's answer to it.
-    if (playing) return {cue:'',speaker:''};
+    const hold=activityHold(value,options,playing);
+    if (hold) return hold===true ? {cue:'',speaker:''} : withhold(hold);
     if (!evidenceFor(value,options)) return withhold('Nothing in the story shows that this could happen');
     // An invitation they turned down stays away. A threat or a debt does not end because they look away.
     if (move.kind==='opportunity' && offers?.some(o=>o.uptake==='declined' && sameOffer(o.cue,cue))) return withhold('The player already passed on this');
@@ -656,8 +709,70 @@ function playableCue(value, options, move, playing='') {
     return {cue,speaker:target,...(target===speaker?{}:{actor:speaker})};
 }
 
+// A public name by itself is harmless. Watch for a cue pairing it with a
+// private detail that has no other source in the story.
+function hiddenTerms(text) {
+    return [...new Set((text.match(/[\p{L}\p{N}’']{3,}/gu)??[]).map(plain)
+        .filter(w=>!COMMON.has(w) && !['the','and','for','was','had','her','his','but','has','are','with'].includes(w)))];
+}
+function relates(text,fact) {
+    const words=hiddenTerms(fact);
+    return containsQuote(text,fact) || (words.length>0 && words.filter(w=>mentions(text,[w])).length>=Math.min(2,words.length));
+}
+function copiesFact(text,fact) {
+    const words=normalizeCue(fact).split(' '), n=Math.max(4,Math.floor(words.length/2)+1);
+    if(words.length<4)return quotes(text,fact);
+    for(let i=0;i+n<=words.length;i++)if(quotes(text,words.slice(i,i+n).join(' ')))return true;
+    return false;
+}
+function readSecret(value,input) {
+    const h=input.hidden, s=value.secret;
+    if(!s || h.shown)return;
+    const replies=planningExchange(input).filter(m=>!m.user && m.visible!==false), reply=replies.at(-1);
+    if(!reply)return;
+    const played=(q,m=reply)=>typeof q==='string' && q.trim().length>=6 && q.length<=300 && quotes(m.text,q);
+    const told=replies.findLast(m=>m.id>=(h.awaiting?h.sent:reply.id) && played(s.shown,m));
+    if(told && typeof s.witnesses==='string' && s.witnesses.trim()) {
+        const local=[told.name,input.persona?.name,told.text].filter(Boolean);
+        const named=s.witnesses.split(/\s*(?:[,;|&]|\band\b)\s*/i)
+            .map(n=>/^(?:you|the player|\{\{user\}\})$/i.test(n)?input.persona?.name:n.replace(/\s*\(player\)$/i,'')).filter(Boolean);
+        const witnesses=named.filter(n=>local.some(t=>containsQuote(t,n)));
+        // A requested reveal can be indirect. Trust the reading of a played
+        // passage when its witnesses are accounted for in the same exchange.
+        if(relates(s.shown,h.text) || (h.awaiting && witnesses.length && witnesses.length===named.length))
+            return {kind:'shown',index:told.id,quote:s.shown.trim(),witnesses:clip(witnesses.join(', '),180)||'Witnesses unconfirmed'};
+    }
+    if(played(s.trace) && !containsQuote(s.trace,h.text))return {kind:'trace',index:reply.id,quote:s.trace.trim()};
+}
+function revealReason(s,input,journey) {
+    const h=input.hidden;
+    if(!s || h.shown || h.ready || h.awaiting || typeof s.proof!=='string' || s.proof.trim().length<6)return;
+    const scene=planningExchange(input);
+    if(s.release==='experience' && input.experience && !input.experienceChanged && journey && !journey.unmet &&
+        quotes(scene.findLast(m=>!m.user && m.visible!==false)?.text,s.proof))return s.release;
+    if(s.release==='discovery' && h.traces.some(t=>quotes(t,s.link) && quotes(s.link,t)) &&
+        quotes(input.playerIntent||scene.findLast(m=>m.user)?.text,s.proof))return s.release;
+}
 export function parsePlan(text, options = {}) {
-    const value = decode(text, 'plan');
+    let value = decode(text, 'plan');
+    const secret=options.hidden && readSecret(value,options), choice=value.secret;
+    if(options.hidden) {
+        delete value.spine;
+        delete value.secret;
+        // A copied answer also disqualifies suggestions saved for later.
+        if(!options.hidden.shown) {
+            const fact=options.hidden.text;
+            const publicText=[...options.scene??[],...options.cards??[]].map(m=>m.text||m.description).join(' ');
+            const terms=hiddenTerms(fact), privateWords=terms.filter(w=>!mentions(publicText,[w]));
+            value=JSON.parse(JSON.stringify(value,(key,x)=>typeof x==='string' && (
+                copiesFact(x,fact) || (terms.length>=4 && terms.every(w=>mentions(x,[w]))) || (key==='cue' && terms.length && x.split(/[.!?。！？]/).some(line=>
+                    /\b(?:admits?|confess(?:es)?|reveals?|discloses?)\b/i.test(line) && mentions(line,[terms[0]])
+                    && mentions(line,privateWords) && relates(line,fact))))?'':x));
+            if(value.theme==='')value.theme='Current story';
+            if(value.scene==='')value.scene='The current exchange';
+            if(Array.isArray(value.plans))value.plans=value.plans.filter(p=>p?.title && p.opening);
+        }
+    }
     // A nickname can address the actor. Keep the actual words of the cue and
     // its evidence verbatim. Only routing and the stored motive need one name.
     if (options.aliases?.size) {
@@ -689,6 +804,7 @@ export function parsePlan(text, options = {}) {
         world: readNotes('world'),
         plans: list(value, 'plans', 3, plan => ({
             title: field(plan, 'title', 200),
+            ...(options.experience && typeof plan.plot==='string' && plan.plot.trim() ? {plot:field(plan,'plot',160)} : {}),
             opening: clip(field(plan, 'opening', 1500),280),
             release: clip(field(plan, 'release', 1500, {optional:true}),280),
             basis: clip(field(plan, 'basis', 1500, {optional:true}),260),
@@ -708,7 +824,7 @@ export function parsePlan(text, options = {}) {
     const wants=readWants(value.wants,options);
     if(Object.keys(wants).length)state.wants=wants;
     if(options.experience)Object.assign(state,longView(value,options));
-    Object.assign(state,readOwed(value,options.experienceChanged?{...options,previous:undefined}:options),readHeading(value,options),readSpine(value,options.experienceChanged?{}:options));
+    Object.assign(state,readOwed(value,options.experienceChanged?{...options,previous:undefined}:options),readHeading(value,options),options.hidden?{}:readSpine(value,options.experienceChanged?{}:options));
     const guest=typeof value.guest==='string' ? field(value,'guest',160,{optional:true}) : options.previous?.guest;
     if(guest)state.guest=guest;
     // Shown to the player. A next step belongs in the cue.
@@ -755,6 +871,7 @@ export function parsePlan(text, options = {}) {
     // Count what the story got, and what kind, once pacing has had its say.
     const kept=state.cue||state.watch?.cue, prior=options.personaChanged||options.experienceChanged?undefined:options.previous;
     if (kept) state.move={...move,evidence:evidenceFor(value,options)};
+    if(kept && options.activity<=2 && value.move?.source==='asked' && !options.watching) state.move.asked=true;
     const moves=[...(prior?.moves??[]),...(kept && !options.rereading ? [move.kind+' · '+excerpt(kept,90)] : [])].slice(-5);
     if (moves.length) state.moves=moves;
     if (Array.isArray(options.scene)) {
@@ -766,6 +883,11 @@ export function parsePlan(text, options = {}) {
             const match=quote.length>=5 && visible.findLast(m=>!m.user && m.id===options.delivery.replyIndex && m.text.includes(quote));
             state.sharedReview={frame:options.delivery.frame,trace:match?quote:'',replyIndex:options.delivery.replyIndex};
         }
+    }
+    if(secret)state.secretProof=secret;
+    if(options.hidden && state.cue && !state.withheld && secret?.kind!=='shown') {
+        const why=revealReason(choice,options,state.journey);
+        if(why)state.release={id:options.hidden.id,why};
     }
     return state;
 }

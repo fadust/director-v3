@@ -3,7 +3,7 @@ import { extension_prompt_types as types, extension_prompt_roles as roles, isGen
 import { hasPendingFileAttachment } from '../../../chats.js';
 import { user_avatar } from '../../../personas.js';
 import { group_generation_id, is_group_generating } from '../../../group-chats.js';
-import { genreOf, genrePrompt, KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, scenePrompt, experiencePrompt,
+import { genreOf, genrePrompt, KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, chapters, delivered, preserveTimeline, writerNotes, hiddenState, markSecret, activityMatches, guestResponse, scenePrompt, experiencePrompt,
     holdPreview, swipeAnchor, reviewContext, playerReminder, pacingPrompt, generationScene, reviewReason, includesCue,
     continuationAnchor, extendReply,turnBoundary,direction,directs,DIRECTED, addSaid, carryEdit, carryLore, holds, GUIDE_MAX, GENRE_MAX, QUESTION_MAX } from './story.js';
 import { planMessages, parsePlan, chatMessages, parseChat, consultation, partOf } from './agent.js';
@@ -17,7 +17,7 @@ import {conflictsDue,conflictRequest,applyConflicts,conflictEntry,listConflicts}
 import {rounds} from './round.js';
 import {usePrompts,keepPrompt,promptList} from './prompts.js';
 import {notices,decided,reopen,advice,installCheck,OPEN} from './feedback.js';
-import {castList,personNames,stageNames,profiles,planningPeople,castBaseline,cardKey,unread,withNotes,amendNote,cardNote,seedUnits,readSeed,applySeed,updateDue,updateRequest,applyUpdate,amend,rethink,applyRethink,letGo,dropCue,finder,removePerson,bringBack,addPerson,undo as undoProfile,useSpellings,respell,joinPeople,splitPerson,CAST} from './profiles.js';
+import {resetPoint,castList,personNames,stageNames,profiles,planningPeople,castBaseline,cardKey,unread,withNotes,amendNote,cardNote,seedUnits,readSeed,applySeed,updateDue,updateRequest,applyUpdate,amend,rethink,applyRethink,letGo,dropCue,finder,removePerson,bringBack,addPerson,undo as undoProfile,useSpellings,respell,joinPeople,splitPerson,CAST} from './profiles.js';
 import {amendKnown} from './known.js';
 import { mount } from './ui.js';
 import {steadySwipes} from './swipe.js';
@@ -253,7 +253,9 @@ async function startOver(what,c,pos,d) {
     if(what==='cast'){
         profileJob?.abort();loreJob?.abort();profileJob=loreJob=null;profileWait=0;failed=null;
         const before=structuredClone(Object.fromEntries(CAST.map(k=>[k,d[k]])));
+        const reset=resetPoint(c,pos,d);
         for(const k of CAST)delete d[k];
+        d.castReset=reset;
         note('Cast · started over');c.saveMetadataDebounced();await syncBook();refresh();
         const on=d.enabled&&!d.paused;
         if(on)void fillProfiles(true);
@@ -274,6 +276,7 @@ async function startOver(what,c,pos,d) {
         return rebuild(true);
     }
     cancel();clearPrompt();pending=null;watching=null;turns.clear();
+    preserveTimeline(d);
     // What was answered stays answered, so an old question does not come back.
     for(const k of ['frames','milestones','notes','messages','receipts','specialists','feedback','decisions','corrections'])d[k]=[];
     note('Director · started over');
@@ -299,18 +302,18 @@ function view() {
     const enabled = !!data?.enabled && pos.available, paused = !!data?.paused;
     const control=enabled?direction(c,stageNames(data,pos),c.chat.findLast(m=>m.is_user)):'play';
     const items=pos.available&&data?notices(data,pos,data.conflicts?.length?openConflicts(data,pos):[]):[];
-    return {items:items.slice(0,OPEN),later:Math.max(0,items.length-OPEN),canRetry:!!failed,comparing:!!loreJob,updating:!!bookJob,founding:!!worldJob,ideating:!!ideaJob,ideaError,lorebook:()=>bookView(c,pos,data),hasLore:!!data?.lore,genre:data?.genre,tastes:data?.tastes??[],roster:roster(c,pos,r.frame?.state),mode:pos.mode,checkDraft:!!data?.checkDraft,compared:data?.compared,loreNews:data?.loreNews,
+    return {items:items.slice(0,OPEN),later:Math.max(0,items.length-OPEN),canRetry:!!failed,comparing:!!loreJob,updating:!!bookJob,founding:!!worldJob,ideating:!!ideaJob,ideaError,lorebook:()=>bookView(c,pos,data),hasLore:!!data?.lore,genre:data?.genre,tastes:data?.tastes??[],roster:roster(c,pos,r.frame?.state),mode:pos.mode,activity:data?.activity??3,checkDraft:!!data?.checkDraft,compared:data?.compared,loreNews:data?.loreNews,
         available:pos.available,v2Active:pos.v2Active,enabled,paused,busy:working||!!task||!!chatJob,consulting:!!chatJob,scope:pos.scope,persona:pos.persona.name,
-        experience:data?.experience, generating:activeGeneration,
+        experience:data?.experience, hidden:()=>hiddenState(c,pos,data), generating:activeGeneration,
         current:r.frame?.at===pos.at && !r.frame.extended && r.frame.noteId===r.note?.id,
         due:reviewReason(c,pos,data),reviewing:!!task,
         ...settings(),profiles:c.extensionSettings.connectionManager?.profiles ?? [],book:bookStatus || (globalThis.STBaiBaiBook?'Connected':'Unavailable'),
         status: !pos.available?'Open a character or group chat':!enabled?'Off for this chat':chatJob?'Consulting privately…':task?'Reviewing the scene…':paused?'Paused':error?'The last request failed':control==='full'?'You direct this reply. The Director steps aside':control==='partial'?'You set the scene. The cast responds':r.frame?'Active':'Waiting for a scene',
-        watching:!!watching, group:!!pos.group, state:r.frame?.state, messages:r.messages, guidance:r.note?.text||'', guidancePrivate:!!r.note?.private,
+        watching:!!watching, group:!!pos.group, state:r.frame && !activityMatches(data,r.frame)?{...r.frame.state,cue:'',watch:undefined,move:undefined}:r.frame?.state, messages:r.messages, guidance:r.note?.text||'', guidancePrivate:!!r.note?.private,
         // Built only when the Cast tab asks.
         people:()=>castList(c,pos,data,r.frame?.state),gone:data?.gone??[],played:c.chat?.length??0,decisions:data?.decisions??[],cardNotes:()=>pos.people.map(p=>({id:p.avatar,name:p.name,...cardNote(data,p.avatar)})).filter(n=>n.text),filling:!!profileJob,castNews,autoProfiles:settings().autoProfiles!==false,
         prompts:promptList,lastSent,
-        last:r.receipt?.at===pos.at?r.receipt.label:'',history:timeline(data,pos),error,diagnostics};
+        last:r.receipt?.at===pos.at?r.receipt.label:'',history:timeline(data,pos),chapters:()=>chapters(c,pos,data,storyMemory(c)),error,diagnostics};
 }
 // Built only when the Lorebook tab asks.
 function bookView(c,pos,d) {
@@ -411,6 +414,19 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
             suggestThemes:planning && !d.experience,
             personaChanged:r.personaChanged, viewFrom:r.viewFrom, messages:r.messages,
             guidance:r.note?.said||'',openGuidance:r.note?.open||'',lastCue:r.receipt?.cue||'',watching:mode==='watch',...args};
+        delete input.tracker;
+        if(planning) {
+            input.activity=d.activity??3;
+            input.hidden=hiddenState(c,pos,d);
+            if(input.hidden)input.hidden.awaiting=input.hidden.sent!==undefined && input.scene.some(m=>!m.user && m.id===input.hidden.sent);
+            if(input.activity<=2 && r.note) input.served=d.receipts.some(x=>x.note===r.note.id && pos.keys.includes(x.at) &&
+                !d.frames.some(f=>f.state.uptake?.at===x.at && f.state.uptake.result==='unplayed' && pos.keys.includes(f.at)));
+            if(input.activity>=4) input.answered=r.receipt
+                ? Boolean(input.playerIntent || c.chat.slice(parseInt(r.receipt.at)).some(m=>m.is_user && !m.is_system))
+                : Boolean(input.playerIntent || input.scene.some(m=>m.user));
+            input.writerNotes=await writerNotes(c,pos,r.viewFrom);
+            if(controller.signal.aborted || !valid())return;
+        }
         Object.assign(input,planningCast(c,pos,r.frame?.state));
         if (planning) Object.assign(input,planningPeople(c,pos,d,r.latest?.state,args.playerIntent));
         const told=planning?corrections(d,pos):[];
@@ -426,7 +442,7 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
         }
         if(!planning)Object.assign(input,runSoFar(c,pos,d,book,args));
         const msgs=kind==='plan'?planMessages(input):chatMessages(input);
-        lastSent={kind,when:Date.now(),messages:msgs};
+        lastSent={kind,when:Date.now(),messages:input.hidden?msgs.map((m,i)=>i?{...m,content:JSON.stringify({...JSON.parse(m.content),hidden:'Private premise omitted'})}:m):msgs};
         const aborted = new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('Director request timed out.')), {once:true}));
         let found;
         let text=await Promise.race([request(c,msgs,controller.signal),aborted]);
@@ -442,7 +458,13 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
                     if (!valid()) return;
                 }
             }
+            // Refusals still count on Review now. Reuse them only for validation.
+            if(input.rereading) input.offers=guestResponse(c,pos,d).offers;
             const state=respell(parsePlan(text,{...input,recalled:found}));
+            if(state.secretProof) {
+                markSecret(d,pos,state.secretProof);
+                delete state.secretProof;
+            }
             for(const x of told)x.seen=(x.seen??0)+1;
             // What was changed while this review ran is not in it yet.
             for(const x of corrections(d,pos))if(!told.includes(x)&&!x.seen)applyRethink(state,x);
@@ -463,7 +485,7 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
                 guide(d,pos,'','sceneOver'); noteId=reading(d,pos).note?.id;
             }
             // A review that used a new player's line expires on editing that line.
-            remember(d,incoming??pos,{id:uid(),basis:pos.basis,state,noteId,mode,
+            remember(d,incoming??pos,{id:uid(),basis:pos.basis,state,noteId,mode,activity:input.activity,
                 // Any reading made before the player's next line is provisional, however it was started.
                 afterReply:!incoming});
             if(state.feedback)advice(d,incoming??pos,'slip',state.feedback);
@@ -703,6 +725,21 @@ async function chronicle(force=false,truth) {
 function storyMemory(c) {
     try {return globalThis.STBaiBaiBook?.getHistory ? remembered(globalThis.STBaiBaiBook,c) : null;} catch {return null;}
 }
+// Read only the original versions of attached entries. Campaign edits belong to play.
+function originalCast(pos,d) {
+    const entries=library.peek(d,pos)?.entries, parts=[];
+    if (!entries) return parts;
+    for (const {uid,dv3} of Object.values(entries)) {
+        const source=dv3?.base;
+        if (!source?.content || source.disable || originOf(d.lore,uid)!=='card') continue;
+        const owners=ownersOf(d.lore,uid);
+        const i=pos.people.findIndex(p=>owners.includes(p.avatar));
+        if (i<0 && !owners.includes('chat')) continue;
+        const index=Math.max(i,0);
+        parts[index]=(parts[index]??'Original lorebook')+'\n'+(source.comment||source.key?.[0]||'')+' · '+source.content;
+    }
+    return parts;
+}
 // Profiles have their own small request, so a review is never larger or slower.
 // A card is read once and reused in later chats. Failure waits for a few reviews.
 async function fillProfiles(force=false) {
@@ -725,7 +762,9 @@ async function fillProfiles(force=false) {
         new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(Error('timed out')),{once:true}))]);
     try {
         if (cards.length) {
-            const cache=settings().profileCards??={};
+            // A reset reads local lore alongside the card. Never cache that in another chat.
+            const originals=d.castReset?originalCast(pos,d):[];
+            const cache=d.castReset?{}:(settings().profileCards??={});
             let count=0,asked=0;
             const keep=(i,read)=>{
                 cache[cardKey(pos,i)]={people:read.people,note:read.note,used:Date.now()};
@@ -737,7 +776,7 @@ async function fillProfiles(force=false) {
                 return !known?.people;
             });
             // Each finished card is kept, so a failure later on never costs it again.
-            for (const unit of seedUnits(pos,fresh)) {
+            for (const unit of seedUnits(pos,fresh,originals)) {
                 // A very large group is read over a few reviews.
                 if (asked>=4) break;
                 const texts=[];
@@ -753,7 +792,12 @@ async function fillProfiles(force=false) {
         }
         // Asked by hand, the people of the story follow right after the cards.
         if (cards.length ? force && updateDue(c,pos,d,true) : true) {
-            const described=library.entries(pos,d), memory=storyMemory(c), job={};
+            const described=d.castReset?[]:library.entries(pos,d), job={};
+            let memory=storyMemory(c);
+            if (memory && d.castReset) {
+                const nodes=memory.nodes.filter(n=>n.floorStart>=d.castReset.from && n.floorEnd<c.chat.length);
+                memory=nodes.length?{nodes,history:nodes.map(n=>n.text).join('\n')}:null;
+            }
             const text=await ask(updateRequest(c,pos,d,described,memory,force,job));
             if (!valid()) return;
             // The chat may have moved on. Quotes are checked against what stands now.
@@ -887,6 +931,26 @@ async function action(name,value) {
     if (!pos.available) {refresh();return;}
     const d=record(c);
     trimBranch(d,pos,c.chatMetadata.integrity||c.getCurrentChatId());
+    if(name==='hidden'){
+        if(activeGeneration || watching)return;
+        if(value==='clear')delete d.hidden;
+        else if(value==='reveal' || value==='cancel') {
+            if(!d.hidden || hiddenState(c,pos,d).shown)return;
+            d.hidden.manual=value==='reveal';
+            d.hidden.order=uid();
+        } else {
+            const text=String(value?.text||'').trim();
+            if(!text || /[<>{}]/.test(text) || text.length>500 || text===d.hidden?.text)return refresh();
+            d.hidden={id:uid(),text,order:uid()};
+        }
+        cancel('plan');c.saveMetadataDebounced();refresh();return;
+    }
+    if(name==='activity'){
+        const level=Number(value);
+        if(![1,2,3,4,5].includes(level) || level===(d.activity??3) || activeGeneration)return refresh();
+        d.activity=level;
+        c.saveMetadataDebounced();refresh();return;
+    }
     if(['role','mode','presence','checkDraft'].includes(name))return manage(name,value,c,pos,d);
     if (name==='decide') return decide(value,c,pos,d);
     if (name==='lorebook') return lorebook(value,c,pos,d);
@@ -1023,7 +1087,7 @@ async function action(name,value) {
         refresh();return;
     }
     if (name==='amend' || name==='amendNote' || name==='undoProfile') {
-        if (name==='amend' ? amend(d,pos,value) : name==='amendNote' ? amendNote(d,value) : undoProfile(d,value)) {
+        if (name==='amend' ? amend(d,pos,value,c) : name==='amendNote' ? amendNote(d,value) : undoProfile(d,value)) {
             c.saveMetadataDebounced();
             if (name!=='amendNote') {await syncBook();compareSoon();}
         }
@@ -1075,7 +1139,7 @@ async function action(name,value) {
 function stageCast(c,pos,d,state,cue,active) {
     const {line,cards,selected}=castBaseline(c,pos,d,state,{cue,speaker:c.characters[c.characterId]?.avatar});
     const show=(inBook,activated)=>{
-        const group=active && sceneContext(c,pos,state,cards,inBook);
+        const group=active && sceneContext(c,pos,state,cards,inBook,!!cue);
         // Bound spare copies only. A person already cut for budget still needs the regular fallback.
         let spare=1300;
         const lines=[];
@@ -1151,7 +1215,7 @@ globalThis.storyDirectorV3Intercept = async (_chat,_size,_abort,type) => {
     const frameNow=reading(d,pos).frame;
     const state=frameNow?.state;
     const base=frameNow?.at===pos.at?pos:anchor;
-    const direction=frameNow?.at===base.at&&!steers&&!holdPreview(c,frameNow)?state:{participants:state?.participants};
+    const direction=frameNow?.at===base.at&&!steers&&!holdPreview(c,frameNow)&&activityMatches(d,frameNow)?state:{participants:state?.participants};
     const routed=batch!=null&&type==='normal'?turns.draft(c,pos,direction,mode,base,_abort):null;
     if(routed?.skip)return;
     mode=routed?.mode||mode;
@@ -1161,17 +1225,23 @@ globalThis.storyDirectorV3Intercept = async (_chat,_size,_abort,type) => {
         if(i>=0)_chat.splice(i,1);
     }
     const roundAnchor=type==='swipe'?swipeAnchor(pos,d,frameNow,live.chat.at(-1)):routed?.anchor;
-    const frame=steers?null:playable(c,pos,d,mode,roundAnchor);
+    let frame=steers?null:playable(c,pos,d,mode,roundAnchor);
+    const secret=!steers && mode!=='continue' && hiddenState(c,pos,d);
+    const manual=secret?.ready && first;
+    const revealing=manual || (secret && !secret.shown && frame?.state.release?.id===secret.id);
+    if(manual)frame=null;
     const boundary=turnBoundary(c,mode,frame?.state.actor);
     stageCast(c,pos,d,state,frame?[frame.state.cue,frame.state.actor].filter(Boolean).join('\n'):'',true);
     const reminder=steers?DIRECTED:playerReminder(c,mode,settings().protectPlayer!==false);
     const delivery={};
-    const pacing=steers?'':pacingPrompt(c,pos,d,frame,delivery);
+    const pacing=steers||revealing?'':pacingPrompt(c,pos,d,frame,delivery);
     const theme=steers?'':[genrePrompt(genreOf(d)),experiencePrompt(d.experience?.theme)].filter(Boolean).join('\n');
-    if (!boundary && !pos.group && !frame && mode==='normal' && !reminder && !pacing && !theme) return;
+    if (!revealing && !boundary && !pos.group && !frame && mode==='normal' && !reminder && !pacing && !theme) return;
     const cue=frame?.state.cue||'';
-    const line=[theme,steers?'':scenePrompt(cue,mode,frame?.state),reminder,pacing].filter(Boolean).join('\n');
-    pending={scope:pos.scope,frame:frame?.id,cue,line,at:pos.at,mode,
+    // A reveal takes the one available direction. Keep the premise out of receipts.
+    const reveal=revealing?'[Director: '+(cue?cue+' ':'')+'Show this fact now through one credible event or source. Only those who learn it know it. Leave the player’s response open. '+secret.text+']':'';
+    const line=[theme,reveal||(steers?'':scenePrompt(cue,mode,frame?.state)),reminder,pacing].filter(Boolean).join('\n');
+    pending={scope:pos.scope,frame:frame?.id,...(revealing?{reveal,attempt:secret.order}:{}),note:frame?.state.move?.asked?frame.noteId:undefined,cue,line,at:pos.at,mode,
         narrator:pos.unified && pos.lead.id===c.characters[c.characterId]?.avatar ? pos.lead.name : null,
         skill:delivery.skill,reading:frameNow?.id,
         continuation:type==='continue'?continuationAnchor(c,pos):null};
@@ -1248,7 +1318,7 @@ on(E.GENERATE_AFTER_DATA,(data,dryRun)=>{
     if (!pending || pending.scope!==here().scope) return;
     const prompt=data?.prompt ?? data?.input;
     narratorNudge(prompt,pending.narrator);
-    if (includesCue(prompt,pending.cue)) pending.sent=true;
+    if (includesCue(prompt,pending.reveal||pending.cue)) pending.sent=true;
     if (pending.skill && includesCue(prompt,pending.skill.hint)) pending.skillSent=true;
 });
 // A save of the lorebook that is still running holds the old keys. It gets the new ones right after.
@@ -1271,7 +1341,7 @@ on(E.MESSAGE_RECEIVED,(_id,type)=>{
         extendReply(d,pos,pending.continuation,c.chat.at(-1));
     if (continued) movedOn(c,pos,d,continued);
     if ((pending?.sent || pending?.skillSent) && pending.scope===pos.scope && (continued || pos.keys.includes(pending.at))) {
-        if(pending.sent) add(d.receipts,pos,{frame:pending.frame,cue:pending.cue,mode:pending.mode,label:pending.mode==='watch'?'Watch · One action reached the speaking prompt.':'One scene detail reached the speaking prompt.'});
+        if(pending.sent) delivered(d,pos,{frame:pending.frame,...(pending.attempt?{attempt:pending.attempt}:{}),...(pending.note?{note:pending.note}:{}),cue:pending.cue,mode:pending.mode,label:pending.mode==='watch'?'Watch · One action reached the speaking prompt.':'One scene detail reached the speaking prompt.'});
         // Specialist delivery never consumes a story cue or triggers another review.
         if(pending.skillSent) add(d.specialists??=[],pos,{frame:pending.reading,name:pending.skill.name});
         c.saveMetadataDebounced();
@@ -1304,6 +1374,11 @@ for (const event of [E.MESSAGE_EDITED,E.MESSAGE_UPDATED]) on(event,id=>{
     keep(c);
 });
 for (const event of [E.MESSAGE_SWIPED,E.MESSAGE_EDITED,E.MESSAGE_DELETED,E.MESSAGE_SWIPE_DELETED,E.MESSAGE_UPDATED,E.CHARACTER_FIRST_MESSAGE_SELECTED]) on(event,()=>{
+    const c=context(), reset=c.chatMetadata?.[KEY]?.castReset;
+    if (event===E.MESSAGE_DELETED && reset?.from>c.chat.length) {
+        reset.from=c.chat.length;
+        reset.versions=[];
+    }
     clearPrompt(); pending=null; lore=[]; refresh();void syncBook();
 });
 // A new swipe leaves the page where it is.
