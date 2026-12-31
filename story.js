@@ -16,7 +16,8 @@ export const cut=(text,max)=>{
 const clean = value => String(value ?? '').trim();
 // Book appends bookkeeping tags asynchronously. These can change after a
 // scene is accepted and should never reopen an already retired suggestion.
-const narrative = text => clean(text).replace(/<(bbs_items|bbs_vars)\b[^>]*>[\s\S]*?<\/\1>/gi,'').trim();
+const narrative = text => clean(text).replace(/(?:\r?\n)?<(bbs_items|bbs_vars)\b[^>]*>[\s\S]*?<\/\1>/gi,'').trim();
+const narrativeBefore347 = text => clean(text).replace(/<(bbs_items|bbs_vars)\b[^>]*>[\s\S]*?<\/\1>/gi,'').trim();
 // BaiBai Image inserts a tag on its own line while a review may still be running.
 const withoutImages = text => text.replace(/(?:\r?\n)?<bbi_image\b[^>]*>[\s\S]*?<\/bbi_image>/gi,'').trim();
 const checkpoint = (m,previous,text) => mark(JSON.stringify([m.name, !!m.is_user, m.original_avatar, text, m.swipe_id ?? 0]), previous);
@@ -55,12 +56,15 @@ export function position(c, avatar = '') {
     // Preserve existing 24.1 checkpoints once, only where a saved image changed the hash.
     const upgrading=data && !data.imageKeys;
     const imageKeys=data && (data.imageKeys??={});
+    const reblock=data && !data.blockKeys;
+    if (data) data.blockKeys=true;
     let hash;
     for (const m of c.chat) {
         // Book may toggle is_system when compressing old messages. This does not change the story.
         const next=prefix(m,hash);
         const key=keys.length+'.'+next.toString(36);
         if(upgrading && /<bbi_image\b/i.test(m.mes)) imageKeys[key]=checkpoint(m,hash,narrative(m.mes));
+        if(reblock && !imageKeys[key] && /<bbs_(?:items|vars)\b/i.test(m.mes)) imageKeys[key]=checkpoint(m,hash,withoutImages(narrativeBefore347(m.mes)));
         hash=imageKeys?.[key]??next;
         if (m.is_user) turn=keys.at(-1);
         keys.push(keys.length + '.' + hash.toString(36));
@@ -83,19 +87,20 @@ export function record(c) {
 export const holds=(x,valid)=>valid.has(x.at) || (x.from!==undefined && valid.has(x.from));
 // Standing guidance and guidance for this scene live side by side. The end of a scene ends only its own.
 function guidanceOf(notes) {
-    let kept=null, scene=null, last;
+    let kept=null, scene=null, repair=null, last;
     for (const n of notes) {
         last=n;
         if (n.mode==='scene') scene=n.text?n:null;
-        else if (n.mode==='sceneOver') scene=null;
+        else if (n.mode==='repair') repair=n.text?n:null;
+        else if (n.mode==='sceneOver') {if (scene?.at!==n.at) scene=null;if (repair?.at!==n.at) repair=null;}
         else if (n.text) kept=n;
-        else kept=scene=null;
+        else kept=scene=repair=null;
     }
-    const parts=[kept,scene].filter(Boolean);
+    const parts=[kept,scene,repair].filter(Boolean);
     if (!parts.length) return last && {...last,text:'',said:'',open:'',scene:null};
-    const line=n=>(n.mode==='scene'?'scene':'standing')+' · '+n.text;
+    const line=n=>(n.mode==='scene'?'scene':n.mode==='repair'?'correction':'standing')+' · '+n.text;
     return {id:parts.map(n=>n.id).join('+'),text:parts.map(n=>n.text).join('\n'),said:parts.map(line).join('\n'),open:parts.filter(n=>!n.private).map(line).join('\n'),
-        mode:parts.at(-1).mode,at:parts.at(-1).at,private:parts.some(n=>n.private),scene};
+        mode:parts.at(-1).mode,at:parts.at(-1).at,private:parts.some(n=>n.private),scene,repair};
 }
 export function reading(data, pos) {
     const valid = new Set(pos.keys);
@@ -420,6 +425,18 @@ export function readReply(mes) {
     // Tags with nothing between them mark no scene. Read the reply as it stands.
     return {text:/[\p{L}\p{N}]/u.test(played) ? played : tidy(source),time};
 }
+const spokenPart=text=>narrative(text)
+    .replace(/\[PLAN\][\s\S]*?\[\/PLAN\]|<(bbi_image|svt|trk)\b[^>]*>[\s\S]*?<\/\1>/gi,'')
+    .replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+/** Every reply this viewpoint has played, also those the Book has put away. Read only to check a quote. */
+export function playedReplies(c,pos,slips) {
+    const hidden=pos.members?openingIds(c,pos):new Set();
+    return c.chat.flatMap((m,id)=>{
+        if (m.is_user || slips.has(id) || hidden.has(id) || m.extra?.bbs_internal_notice || !wasPlayed(m)) return [];
+        const text=spokenPart(readReply(m.mes).text).replace(/\*\*Suggested actions:\*\*[\s\S]*$/i,'').replace(trackers,'').trim();
+        return text ? [{id,user:false,name:m.name,text}] : [];
+    });
+}
 function visibleScene(c, pos, book, limit) {
     let tracker = '', storyTime = '', seenReply = false;
     const scene = [], hidden=pos.members?openingIds(c,pos):new Set();
@@ -430,9 +447,7 @@ function visibleScene(c, pos, book, limit) {
         const m = c.chat[id];
         if (m.extra?.bbs_internal_notice) continue;
         const reply=m.is_user ? {text:String(m.mes??'')} : readReply(m.mes);
-        const spoken=narrative(reply.text)
-            .replace(/\[PLAN\][\s\S]*?\[\/PLAN\]|<(bbi_image|svt|trk)\b[^>]*>[\s\S]*?<\/\1>/gi,'')
-            .replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+        const spoken=spokenPart(reply.text);
         const current=!m.is_user && !m.is_system && !seenReply && !!spoken.trim();
         if (current) {
             seenReply=true;
@@ -753,7 +768,7 @@ export function direction(c,names=[],line=c.chat.at(-1)) {
     const sure=!!starred || speech.test(mes) || c.chat.slice(-40).some(m=>m.is_user && speech.test(m.mes));
     // "I put it where A and B sit" gives a location. Leave any following event intact.
     const list=others && `(?:${others})(?:\\s*,\\s*(?:${others}))*\\s*,?\\s+and\\s+(?:${others})\\b`;
-    const actions=others && told.replace(new RegExp(`\\b(?:(?:where|wherever|which|whom|whose|so that)\\s+${list}|so\\s+${list}(?=\\s+(?:can|cannot|could)\\b))`,'giu'),' ');
+    const actions=others && told.replace(new RegExp(`\\b(?:(?:where|wherever|which|whom|whose|so that)\\s+${list}|(?:to|at|with|for|beside|near|behind|between|tell|ask|told|asked)\\s+${list}(?=\\s*(?:[a-z]+ly\\s*)?(?:$|[¶.!?;,:\\n]))|so\\s+${list}(?=\\s+(?:can|cannot|could)\\b))`,'giu'),' ');
     if (others && new RegExp(`(?:^|[.!?;,:¶\\n—–]|\\b(?:then|and|while|after|before|later|meanwhile|suddenly|until)\\b)\\s*(?:${others})\\s+(?:(?:then|just|now|slowly|quickly|suddenly|finally|only)\\s+)?${sure?'':BE}${TOLD}`,'iu').test(actions)) return 'full';
     if (setsScene(told)) return 'partial';
     // Narrating an event needs no named actor. Keep quoted speech and the player's own actions out.

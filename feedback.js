@@ -42,10 +42,15 @@ export function decided(d,key,words) {
 /** What was settled is open again, so its question can be answered anew. Returns the way back. */
 export function reopen(d,text) {
     const at=(d.decisions??[]).indexOf(text), key=d.settledBy?.[text];
+    // Keep the end marker so an earlier correction cannot reappear.
+    const note=key && d.notes?.findLast(n=>n.slipKey===key), reminder=note?.text;
+    if(note)note.text='';
     d.decisions=(d.decisions??[]).filter(x=>x!==text);
     if (key) d.decided=(d.decided??[]).filter(k=>k!==key);
     // Only this one comes back. What was settled in between stays.
     return ()=>{
+        if(key && d.decided?.includes(key))return;
+        if(note)note.text=reminder;
         const list=(d.decisions??[]).filter(x=>x!==text);
         if (at>=0) list.splice(Math.min(at,list.length),0,text);
         d.decisions=list.slice(-6);

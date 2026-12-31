@@ -5,7 +5,7 @@ import { user_avatar } from '../../../personas.js';
 import { group_generation_id, is_group_generating } from '../../../group-chats.js';
 import { genreOf, genrePrompt, KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, chapters, delivered, preserveTimeline, writerNotes, hiddenState, markSecret, activityMatches, guestResponse, scenePrompt, experiencePrompt,
     holdPreview, swipeAnchor, reviewContext, playerReminder, pacingPrompt, generationScene, reviewReason, includesCue,
-    continuationAnchor, extendReply,turnBoundary,direction,directs,DIRECTED, addSaid, carryEdit, carryLore, holds, GUIDE_MAX, GENRE_MAX, QUESTION_MAX } from './story.js';
+    continuationAnchor, extendReply,playedReplies,turnBoundary,direction,directs,DIRECTED, addSaid, carryEdit, carryLore, holds, GUIDE_MAX, GENRE_MAX, QUESTION_MAX } from './story.js';
 import { planMessages, parsePlan, chatMessages, parseChat, consultation, partOf } from './agent.js';
 import {roles as cardRoles,roster,planningCast,sceneContext,openingIds,narratorNudge} from './cast.js';
 import {libraries} from './library.js';
@@ -123,7 +123,7 @@ async function decide({key,choice,text},c,pos,d) {
             const {reply,before}=item.sides??{};
             decided(d,key,!reply?(choice==='mistake'?'A mistake, not true: ':choice==='truth'?'Now true: ':'Left as it is: ')+item.content:
                 choice==='mistake'?'True: '+before+' Not true, a slip: '+reply:choice==='truth'?'True now: '+reply:'Left open: '+item.content);
-            if(choice==='mistake')guide(d,pos,'Bring the story back to what was true, in passing and without a fuss. '+(reply?'True is: '+before+' The latest reply slipped and said: '+reply:'The latest reply slipped. '+item.content),'scene');
+            if(choice==='mistake')guide(d,pos,'Bring the story back to what was true, in passing and without a fuss. '+(reply?'True is: '+before+' A reply slipped and said: '+reply:'A reply slipped. '+item.content),'repair',false,item);
             if(choice==='truth')void chronicle(true,reply??item.content);
         }else if(item.kind==='ask'){
             await library.change(c,pos,lore=>{
@@ -310,6 +310,7 @@ function view() {
         ...settings(),profiles:c.extensionSettings.connectionManager?.profiles ?? [],book:bookStatus || (globalThis.STBaiBaiBook?'Connected':'Unavailable'),
         status: !pos.available?'Open a character or group chat':!enabled?'Off for this chat':chatJob?'Consulting privately…':task?'Reviewing the scene…':paused?'Paused':error?'The last request failed':control==='full'?'You direct this reply. The Director steps aside':control==='partial'?'You set the scene. The cast responds':r.frame?'Active':'Waiting for a scene',
         watching:!!watching, group:!!pos.group, state:r.frame && !activityMatches(data,r.frame)?{...r.frame.state,cue:'',watch:undefined,move:undefined}:r.frame?.state, messages:r.messages, guidance:r.note?.text||'', guidancePrivate:!!r.note?.private,
+        guidanceDisplay:r.note?.said,
         // Built only when the Cast tab asks.
         people:()=>castList(c,pos,data,r.frame?.state),gone:data?.gone??[],played:c.chat?.length??0,decisions:data?.decisions??[],cardNotes:()=>pos.people.map(p=>({id:p.avatar,name:p.name,...cardNote(data,p.avatar)})).filter(n=>n.text),filling:!!profileJob,castNews,autoProfiles:settings().autoProfiles!==false,
         prompts:promptList,lastSent,
@@ -370,9 +371,11 @@ async function request(c, messages, signal, background=false) {
     signal.throwIfAborted();
     return (await service.sendRequest(payload,true,signal))?.content;
 }
-function guide(d,pos,text,mode='adopt',hidden=false) {
+function guide(d,pos,text,mode='adopt',hidden=false,slip) {
     // The end of a scene is something the Director read, so it goes with that very reply.
-    (mode==='sceneOver'?add:addSaid)(d.notes,pos,{id:uid(),text:String(text||'').trim().slice(0,GUIDE_MAX),mode,private:hidden});
+    const result=mode==='sceneOver' || (mode==='repair' && !text);
+    (result?add:addSaid)(d.notes,pos,{id:uid(),text:String(text||'').trim().slice(0,GUIDE_MAX),mode,private:hidden,
+        ...(slip?{slipKey:slip.key,slipAt:slip.at}:{})});
 }
 // An edit of the Director's reading stays in its ear for a few reviews.
 const corrections=(d,pos)=>(d.corrections??[]).filter(x=>x.who===pos.who&&holds(x,new Set(pos.keys))&&(x.seen??0)<6).slice(-8);
@@ -416,10 +419,18 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
             guidance:r.note?.said||'',openGuidance:r.note?.open||'',lastCue:r.receipt?.cue||'',watching:mode==='watch',...args};
         delete input.tracker;
         if(planning) {
+            // Feedback can be settled several replies after the slip. Only that take is excluded.
+            input.slips=new Set(d.notes.filter(n=>n.mode==='repair' && n.text && pos.keys.includes(n.slipAt??n.at))
+                .map(n=>parseInt(n.slipAt??n.at,10)-1));
+            input.played=()=>playedReplies(c,pos,input.slips);
             input.activity=d.activity??3;
+            // A replacement swipe can correct the original line at the same index.
+            if(r.note?.repair) input.repairFrom=parseInt(r.note.repair.at,10)-(pos.keys.includes(r.note.repair.at)?0:1);
             input.hidden=hiddenState(c,pos,d);
             if(input.hidden)input.hidden.awaiting=input.hidden.sent!==undefined && input.scene.some(m=>!m.user && m.id===input.hidden.sent);
-            if(input.activity<=2 && r.note) input.served=d.receipts.some(x=>x.note===r.note.id && pos.keys.includes(x.at) &&
+            if(r.note) input.served=d.receipts.some(x=>(x.note===r.note.id ||
+                (input.activity>2 || x.note) && x.wish && x.wish===r.note.scene?.id ||
+                input.activity>2 && d.frames.some(f=>f.id===x.frame && String(f.noteId).split('+').includes(r.note.scene?.id ?? r.note.id))) && pos.keys.includes(x.at) &&
                 !d.frames.some(f=>f.state.uptake?.at===x.at && f.state.uptake.result==='unplayed' && pos.keys.includes(f.at)));
             if(input.activity>=4) input.answered=r.receipt
                 ? Boolean(input.playerIntent || c.chat.slice(parseInt(r.receipt.at)).some(m=>m.is_user && !m.is_system))
@@ -481,7 +492,12 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
             }
             if(input.storyTime) state.storyTime=input.storyTime;
             let noteId=r.note?.id;
-            if (state.sceneEnded && r.note?.scene && pos.at!==r.note.scene.at) {
+            if (state.repaired && r.note?.repair) {
+                guide(d,pos,'','repair');
+                noteId=reading(d,pos).note?.id;
+                delete state.repaired;
+            }
+            if (state.sceneEnded && [r.note?.scene,r.note?.repair].some(n=>n && pos.at!==n.at)) {
                 guide(d,pos,'','sceneOver'); noteId=reading(d,pos).note?.id;
             }
             // A review that used a new player's line expires on editing that line.
@@ -1241,7 +1257,7 @@ globalThis.storyDirectorV3Intercept = async (_chat,_size,_abort,type) => {
     // A reveal takes the one available direction. Keep the premise out of receipts.
     const reveal=revealing?'[Director: '+(cue?cue+' ':'')+'Show this fact now through one credible event or source. Only those who learn it know it. Leave the player’s response open. '+secret.text+']':'';
     const line=[theme,reveal||(steers?'':scenePrompt(cue,mode,frame?.state)),reminder,pacing].filter(Boolean).join('\n');
-    pending={scope:pos.scope,frame:frame?.id,...(revealing?{reveal,attempt:secret.order}:{}),note:frame?.state.move?.asked?frame.noteId:undefined,cue,line,at:pos.at,mode,
+    pending={scope:pos.scope,frame:frame?.id,...(revealing?{reveal,attempt:secret.order}:{}),note:frame?.state.move?.asked?frame.noteId:undefined,wish:said?.scene && String(frame?.noteId).split('+').includes(said.scene.id)?said.scene.id:undefined,cue,line,at:pos.at,mode,
         narrator:pos.unified && pos.lead.id===c.characters[c.characterId]?.avatar ? pos.lead.name : null,
         skill:delivery.skill,reading:frameNow?.id,
         continuation:type==='continue'?continuationAnchor(c,pos):null};
@@ -1341,7 +1357,7 @@ on(E.MESSAGE_RECEIVED,(_id,type)=>{
         extendReply(d,pos,pending.continuation,c.chat.at(-1));
     if (continued) movedOn(c,pos,d,continued);
     if ((pending?.sent || pending?.skillSent) && pending.scope===pos.scope && (continued || pos.keys.includes(pending.at))) {
-        if(pending.sent) delivered(d,pos,{frame:pending.frame,...(pending.attempt?{attempt:pending.attempt}:{}),...(pending.note?{note:pending.note}:{}),cue:pending.cue,mode:pending.mode,label:pending.mode==='watch'?'Watch · One action reached the speaking prompt.':'One scene detail reached the speaking prompt.'});
+        if(pending.sent) delivered(d,pos,{frame:pending.frame,...(pending.attempt?{attempt:pending.attempt}:{}),...(pending.note?{note:pending.note}:{}),...(pending.wish?{wish:pending.wish}:{}),cue:pending.cue,mode:pending.mode,label:pending.mode==='watch'?'Watch · One action reached the speaking prompt.':'One scene detail reached the speaking prompt.'});
         // Specialist delivery never consumes a story cue or triggers another review.
         if(pending.skillSent) add(d.specialists??=[],pos,{frame:pending.reading,name:pending.skill.name});
         c.saveMetadataDebounced();

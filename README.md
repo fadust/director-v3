@@ -6,6 +6,14 @@ A standalone SillyTavern extension for card-based storytelling. An agent reads t
 
 That statement now opens both the planning prompt and the private Director chat.
 
+## Alpha 34.7 · Continuity and delayed consequences
+
+An event can draw on an exact quote from an older reply on the selected branch. The Director checks it locally, including replies put away by BaiBai Book. This adds no request or prompt history. A live exchange still requires an opening in the current conversation. The quote establishes that something happened. The model still has to judge whether it matters now.
+
+**Scene guidance** opens the way for a move once. **Standing guidance** lasts until withdrawn. A correction stays separate. Choose **It's a mistake** to keep the earlier fact. The reminder can clear when a selected reply shows the repair and the Director quotes it, or when the scene ends. Swiping away a repair can bring the reminder back. Check Feedback if the model missed the change. A late inventory update should leave your current reading intact.
+
+**Time jumps** use the ordinary message box. To show the passage of time, give a destination and what to follow. For example, `[Director: Show a montage of rehearsals over the next week. End when the curtain rises on Friday.]` For an immediate jump, use `[Director: Cut straight to the curtain rising on Friday.]` The writer receives your instruction and decides how to show it. An actor mentioning next week in dialogue makes no time jump.
+
 ## Alpha 34.5 · Hidden truth
 
 Open **Scene → Hidden truth** to save one private fact for this chat. Write just the fact to be revealed. The saved chat and the Director model have access to it. Prompt previews omit the private field. Clearing or replacing a premise leaves played history in place.

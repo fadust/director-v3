@@ -529,7 +529,7 @@ export function mount(get, action) {
         const tabs = ['Scene','Cast','Lorebook','Plans','Feedback','Chat'];
         q('#dv3-tabs').innerHTML = tabs.map(t => '<button data-tab="'+t+'" aria-pressed="'+(view===t)+'">'+t+(t==='Feedback'&&v.items.length?' · '+v.items.length:'')+'</button>').join('')+
             (['Scene','Settings','Experience','Truth'].includes(view)?'':'<button id="dv3-reveal" aria-pressed="'+reveal+'" title="Only for this tab">'+(reveal?'Hide spoilers':'Show spoilers')+'</button>');
-        q('#dv3-guidance').innerHTML = v.guidance ? '<span>Guidance · '+(v.guidancePrivate && !bared().has('Chat')?'Hidden with spoilers':h(v.guidance.replace(/\n/g,' · ')))+'</span> <button data-command="withdraw">Withdraw</button>' : '';
+        q('#dv3-guidance').innerHTML = v.guidance ? '<span>Guidance · '+(v.guidancePrivate && !bared().has('Chat')?'Hidden with spoilers':h((v.guidanceDisplay||v.guidance).replace(/\n/g,' · ')))+'</span> <button data-command="withdraw">Withdraw</button>' : '';
         const s = v.state || {}, waiting = '<p class="dv3-muted">'+(!v.enabled?'Say what you want from this story, or leave both open. Then turn the Director on.':v.busy?'The Director is reading the story now.':v.played>2?'The Director has not read this scene yet. It does so when you write your next line, or right away with Review now.':'The Director reads along from your first line. Review now lets it think ahead at once.')+'</p>';
         const status = '<div class="dv3-status"><span class="dv3-dot '+(v.busy?'busy':v.enabled?'on':'')+'"></span>'+h(v.status || (v.enabled ? 'Ready' : 'Off'))+'</div>', problem = v.error ? '<p class="dv3-error" role="alert">'+h(v.error)+(v.canRetry?' <button data-command="retry">Try again</button>':'')+' <button data-command="dismiss">Dismiss</button></p>' : '';
         const sceneButtons='<div class="dv3-actions">'+(v.enabled?'<button '+(!v.state||(!v.current&&v.due)?'class="dv3-primary" ':'')+'data-command="prepare" title="Reads the scene and plans ahead. It also happens by itself as you play" '+(v.busy || v.paused?'disabled':'')+'>Review now</button> <button data-command="pause" title="'+(v.paused?'Reviews and updates go on':'No reviews, updates or cues until you resume. You can still ask the Director')+'">'+(v.paused?'Resume':'Pause')+'</button> ':'')+(v.enabled?'<button data-command="enable" title="No Director requests in this chat. Its lorebook and Cast stay in use">Turn off</button>':v.state?'<button class="dv3-primary" data-command="enable">Turn on</button>':'')+(v.reviewing?' <button data-command="skip">Skip review</button>':'')+(v.consulting?' <button data-command="cancel">Cancel chat</button>':'')+'</div>';
@@ -862,7 +862,11 @@ export function mount(get, action) {
         if(target.dataset.lore) {
             const what=target.dataset.lore, card=target.closest('[data-entry]'), entry=card&&card.dataset.entry!=='new'?Number(card.dataset.entry):undefined;
             if(what==='new'||what==='edit') {editing='entry:'+(what==='new'?'new':entry);refresh();q('#dv3-content [data-entry-title]')?.focus();return;}
-            if(what==='close') {leaveForm();refresh();return;}
+            if(what==='close') {
+                leaveForm();refresh();
+                q(entry==null?'[data-lore="new"]':'[data-entry="'+entry+'"] [data-lore="edit"]')?.focus();
+                return;
+            }
             if(what==='save') {
                 const fields={title:card.querySelector('[data-entry-title]').value,text:card.querySelector('[data-entry-text]').value,keys:card.querySelector('[data-entry-keys]').value,level:card.querySelector('[data-entry-level]')?.value};
                 if(!fields.title.trim()||!fields.text.trim()) {card.querySelector(fields.title.trim()?'[data-entry-text]':'[data-entry-title]').focus();return;}
@@ -941,7 +945,15 @@ export function mount(get, action) {
             q('#dv3-content [data-note-field]')?.focus();return;
         }
         // Remove can come to lie where Done was.
-        if(target.matches('[data-actor-done]')) {tookOut=Date.now();editing='';refresh();return;}
+        if(target.matches('[data-actor-done]')) {
+            const actor=target.closest('[data-actor]')?.dataset.actor;
+            const note=target.closest('[data-card-note]')?.dataset.cardNote;
+            tookOut=Date.now();editing='';refresh();
+            const row=[...content.querySelectorAll('[data-actor],[data-card-note]')].find(el=>
+                (actor && el.dataset.actor===actor) || (note && el.dataset.cardNote===note));
+            (row?.querySelector('[data-actor-edit],[data-note-edit]') ?? q('[data-person="new"]'))?.focus();
+            return;
+        }
         if(target.dataset.actorKeep) {invoke('amend',{name:target.closest('[data-actor]').dataset.actor,field:target.dataset.actorKeep,value:target.dataset.value});return;}
         if(target.dataset.actorUndo) {invoke('undoProfile',target.dataset.actorUndo);return;}
         if(target.matches('.dv3-history-toggle')) {view='Timeline';refresh();q('[data-back-scene]')?.focus();return;}
