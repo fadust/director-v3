@@ -800,7 +800,9 @@ export function holdPreview(c,frame) {
     if (frame?.state?.yours) return false;
     if (!frame?.afterReply || !m?.is_user) return false;
     const told=String(m.mes??'').replace(/["“][^"“”]*(?:["”]|$)/g,' ¶ ');
-    return ELSEWHERE.test(told) || setsScene(told);
+    // A return to a named place can finish the trip before a preview can play.
+    const returned=/(?:^|[.!?;¶\n])\s*(?:[Ii]|[Ww]e) (?:walk|head|drive|ride|go|follow [\p{L}’' -]+|match [\p{L}’' -]+ pace) back (?:home\b|to the \p{Lu})/u.test(told);
+    return returned || ELSEWHERE.test(told) || setsScene(told);
 }
 // A group swipe runs after the round closes. Restore its anchor only if a
 // saved variant of this very reply received the cue on the same chat prefix.

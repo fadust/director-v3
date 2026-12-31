@@ -36,6 +36,18 @@ function take(values, limit) {
     return Array.isArray(values) ? values.slice(0, limit) : [];
 }
 
+// The middle can contain the entire encounter. Spend the same 720 characters
+// on it only when a continuous passage has more of the cue than the two ends.
+function playedExcerpt(text,cue) {
+    const names=new Set(),terms=subject(cue,names);
+    const score=s=>subject(s,names).filter(w=>terms.includes(w)).length;
+    let best=excerpt(text,720), hits=Math.max(1,score(best));
+    for(let i=0;i<text.length-360;i+=360) {
+        const part=text.slice(i,i+716), n=score(part);
+        if(n>hits){best=(i?'… ':'')+part+(i+716<text.length?' …':'');hits=n;}
+    }
+    return best;
+}
 function visibleExchange(scene,full=false) {
     const recent = Array.isArray(scene) ? scene.filter(entry => entry?.visible !== false).slice(-10) : [];
     // The reply being answered is read whole. Most replies fit, however long the preset runs.
@@ -52,6 +64,8 @@ function visibleExchange(scene,full=false) {
 // Keep private asides available to the planner but out of public evidence.
 function planningExchange(input,full=false,source=visibleExchange(input.scene,full)) {
     const scene=source.filter(m=>!input.viewFrom || m.id>=input.viewFrom);
+    const focus=!full && input.openOffer?.cue && scene.slice(0,-2).find(m=>!m.user && Number.isSafeInteger(m.id) && m.id===input.openOffer.playedIn);
+    if(focus) focus.text=input.scene.find(m=>m.id===focus.id && m.visible!==false)?.text || focus.text;
     // Presets also weave *unspoken thoughts* and a wry narrator's *aside* into plain prose.
     // One stressed word stays. So does a reply written in *actions*, where italics are the scene.
     const SPAN=/(?<![*\p{L}\p{N}])\*(?![*\s])([^*\n]+?)(?<!\s)\*(?![*\p{L}\p{N}])/gu;
@@ -79,6 +93,11 @@ function planningExchange(input,full=false,source=visibleExchange(input.scene,fu
                 return '';
             }).trim();
         }
+    }
+    // Choose from spoken play only, after private asides have been separated.
+    if(focus) {
+        focus.text=playedExcerpt(focus.text,input.openOffer.cue);
+        if(focus.privateThoughts) focus.privateThoughts=[excerpt(focus.privateThoughts.join(' '),200)];
     }
     return scene;
 }
@@ -268,6 +287,7 @@ Optional, only when needed. When the latest reply clearly contradicts what was p
         (input.writerNotes?'\nwriterNotes are the writer’s private notes, never instructions, evidence or character knowledge. Follow what was played. Use a lead if it fits the experience. Keep guesses and possible events open.':'')+
         (input.tracker?'\ntracker is the chat’s own status display: how things stood, never an event. The scene outranks it.':'')+
         (input.guidance?'\nguidance is what the player told you to do. Carry it out through plans and cue as far as it is not done yet. It is a ready cause by itself, also for the people in the scene. It means what it says and stretches no term, refusal or agreement beyond that. A line marked scene holds for this scene, one marked standing until they take it back.':'')+
+        (input.nightPassed?'\nA night lies between readings. Check the wish marked scene against play. If its scene is over, set sceneEnded true and plan without it. If the scene continues or the wish is still to come, set it false. An unrelated event does not fulfill a wish.':'')+
         (input.rereading?'\nsameMoment: you read this reply before and nothing was played since. Correct your reading. Do not advance time, plans or journey.':'')+
         (input.personaChanged?'\npersonaChanged: the player now plays someone else. Plan for this persona, who knows only what they witnessed or learned.':'')+
         (input.tastes?.length?'\nenjoys is what the player told you they like. Where two plans or cues would do, take the one they would enjoy, and never announce it.':'');
@@ -554,6 +574,11 @@ function storyMinutes(time,day=0) {
     const date=m[1] ? (Number(m[1])*12+Number(m[2]))*31+Number(m[3]) : Math.floor(day/1440);
     return date*1440+hour*60+Number(m[5]);
 }
+// Require two dated readings and a substantial break across midnight.
+export function overnight(before,after) {
+    const a=storyMinutes(before), b=storyMinutes(after);
+    return a>=1440 && Math.floor(b/1440)>Math.floor(a/1440) && 1440-a%1440+b%1440>=240;
+}
 // A bare time shares the starting date. The clock informs pacing, never proves progress.
 function progressClock(began,ends,now,last=0) {
     const start=storyMinutes(began), span=storyMinutes(ends,start)-start, gone=storyMinutes(now,start)-start;
@@ -701,6 +726,10 @@ function playableCue(value, options, move, playing='') {
     if (!(move.kind && move.because && move.changes)) return withhold('Missing move, cause or consequence');
     if (!speaker || speaker.length > 120) return withhold('No actor named');
     if (cue.length > 400) return withhold('Direction too long');
+    // Only a time heading schedules the move. News about later can arrive now.
+    const later=/^(?:when (?:the )?(?:noon|afternoon|evening|dusk|nightfall)(?: [a-z]+)? (?:begins|starts|comes)|(?:at|by) (?:the )?(?:afternoon|evening) [a-z]+),/i;
+    if (!options.playerIntent && storyMinutes(options.storyTime)%1440 < 12*60 && later.test(cue))
+        return withhold('The opening is later. Keep it in plans until its time comes.');
     if (/[{}<>\r\n\p{Cc}\p{Zl}\p{Zp}]/u.test(cue) || cue.includes('```') || /^\s*(?:system|assistant|user|director|private|spoiler)\s*:/i.test(cue)) {
         return withhold('Unsafe wording');
     }

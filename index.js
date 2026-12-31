@@ -6,7 +6,7 @@ import { group_generation_id, is_group_generating } from '../../../group-chats.j
 import { genreOf, genrePrompt, KEY, position, reading, record, trimBranch, playable, add, evidence, remember, timeline, chapters, delivered, preserveTimeline, writerNotes, hiddenState, markSecret, activityMatches, guestResponse, scenePrompt, experiencePrompt,
     holdPreview, swipeAnchor, reviewContext, playerReminder, pacingPrompt, generationScene, reviewReason, includesCue,
     continuationAnchor, extendReply,playedReplies,turnBoundary,direction,directs,DIRECTED, addSaid, carryEdit, carryLore, holds, GUIDE_MAX, GENRE_MAX, QUESTION_MAX } from './story.js';
-import { planMessages, parsePlan, chatMessages, parseChat, consultation, partOf } from './agent.js';
+import { planMessages, parsePlan, chatMessages, parseChat, consultation, partOf, overnight } from './agent.js';
 import {roles as cardRoles,roster,planningCast,sceneContext,openingIds,narratorNudge} from './cast.js';
 import {libraries} from './library.js';
 import {refuse,allow,emptyBook,originOf,ownersOf,lock,cleanKeys,levelOf,levelFields,STAY,EXTRA,ENTRY_MAX,HIDDEN} from './book.js';
@@ -432,6 +432,9 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
                 (input.activity>2 || x.note) && x.wish && x.wish===r.note.scene?.id ||
                 input.activity>2 && d.frames.some(f=>f.id===x.frame && String(f.noteId).split('+').includes(r.note.scene?.id ?? r.note.id))) && pos.keys.includes(x.at) &&
                 !d.frames.some(f=>f.state.uptake?.at===x.at && f.state.uptake.result==='unplayed' && pos.keys.includes(f.at)));
+            // A cue can serve another thread. Only the story says whether the wish is over.
+            const wish=r.note?.scene;
+            input.nightPassed=!!wish && wish.at!==pos.at && overnight(r.frame?.state.storyTime,input.storyTime);
             if(input.activity>=4) input.answered=r.receipt
                 ? Boolean(input.playerIntent || c.chat.slice(parseInt(r.receipt.at)).some(m=>m.is_user && !m.is_system))
                 : Boolean(input.playerIntent || input.scene.some(m=>m.user));
@@ -498,7 +501,9 @@ async function run(kind, args={}, c=context(), mode='normal',incoming,limit=pati
                 delete state.repaired;
             }
             if (state.sceneEnded && [r.note?.scene,r.note?.repair].some(n=>n && pos.at!==n.at)) {
-                guide(d,pos,'','sceneOver'); noteId=reading(d,pos).note?.id;
+                if(input.nightPassed) add(d.notes,pos,{id:uid(),mode:'scene',text:''});
+                else guide(d,pos,'','sceneOver');
+                noteId=reading(d,pos).note?.id;
             }
             // A review that used a new player's line expires on editing that line.
             remember(d,incoming??pos,{id:uid(),basis:pos.basis,state,noteId,mode,activity:input.activity,
@@ -725,10 +730,17 @@ async function chronicle(force=false,truth) {
         // The chat may have moved on. Quotes are checked against what stands now.
         const live=context(),people=personNames(d,pos);
         let done=[];
-        await library.change(live,here(live),(lore,now,at)=>{done=applyChronicle(live,at,lore,now,text,{id:uid,people,truth,history,personal:library.personal(d)});});
+        const report={};
+        await library.change(live,here(live),(lore,now,at)=>{done=applyChronicle(live,at,lore,now,text,{id:uid,people,truth,history,personal:library.personal(d),report});});
         d.owedTruth=(d.owedTruth??[]).filter(t=>!owed.includes(t));if(!d.owedTruth.length)delete d.owedTruth;
-        d.loreNews=done.length?'Updated · '+[...new Set(done.map(x=>x.title))].slice(0,4).join(', '):'Read · nothing lasting changed';
-        note('Lorebook · '+done.length+' changes');
+        const detail=Object.entries(report).map(([why,n])=>{
+            if (why==='awaiting review'||why==='unchanged or skipped') return n+' '+why;
+            const reason=why==='unverified quote'?'quote not found':why;
+            return n+(n===1?' change':' changes')+' left out ('+reason+')';
+        }).join(' · ');
+        d.loreNews=[done.length?'Updated · '+[...new Set(done.map(x=>x.title))].slice(0,4).join(', '):'Read',
+            detail||(!done.length?'no changes proposed':'')].filter(Boolean).join(' · ');
+        note('Lorebook · '+done.length+' changes'+(detail?' · '+detail:''));
     }catch(e){
         if(bookJob===controller){bookWait=3;note('Lorebook · not updated this time');if(force){failed=()=>chronicle(true);error=why(e,'The lorebook could not be updated.');}}
     }finally{
