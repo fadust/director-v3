@@ -6,6 +6,14 @@ A standalone SillyTavern extension for card-based storytelling. An agent reads t
 
 That statement now opens both the planning prompt and the private Director chat.
 
+## Alpha 34.8 R10 · Timing and follow-through
+
+A morning conversation can bring news of an evening ferry. The Director keeps the departure in Plans until there is an opening for it. Returning home can also leave a preview from the previous location behind. After a substantial overnight break the next review checks whether a scene request still applies. A request for tomorrow can stay active.
+
+The Director can now pick out an encounter in the middle of a long reply within the same excerpt budget. It checks whether the encounter happened before judging the player’s response. Open **Lorebook** to see whether the review proposed nothing, left a change for you to review or skipped an edit and why.
+
+[Download R10](https://github.com/fadust/director-v3/releases/download/v3.0.0-alpha.34.8.r10/director-v3-3.0.0-alpha.34.8.r10.zip) · [Update an existing chat](https://fadust.github.io/director-v3-guide/#upgrade) · [Release notes](https://github.com/fadust/director-v3/releases/tag/v3.0.0-alpha.34.8.r10)
+
 ## Alpha 34.7 · Continuity and delayed consequences
 
 An event can draw on an exact quote from an older reply on the selected branch. The Director checks it locally, including replies put away by BaiBai Book. This adds no request or prompt history. A live exchange still requires an opening in the current conversation. The quote establishes that something happened. The model still has to judge whether it matters now.
